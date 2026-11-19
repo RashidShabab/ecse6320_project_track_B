@@ -1,0 +1,138 @@
+# Lab notes
+
+Running log of setup problems, validation findings, and decisions. These feed the
+report's methodology, limitations, and AI-use sections.
+
+## 2026-11-19
+
+### Environment
+- gem5 `stable` branch (v26.0), commit 9d36889, built as `build/RISCV/gem5.opt`
+  (GCC 15.2, Python 3.14, Ubuntu 26.04 on WSL2, 16 cores). Capstone not found, so
+  disassembly in traces uses gem5's own decoder.
+- Workloads: Bootlin `riscv64-lp64d--glibc--stable-2026.08-1`, `-O2 -march=rv64gc -static`.
+
+### gem5 v26 SE mode corrupts argv (RISC-V, static glibc)
+- Symptom: every workload printed `checksum=0` under gem5; `strtol(argv[1])` returned 0.
+- `--debug-flags=Stack` shows `argsInit` writing the argument strings to the correct
+  addresses (e.g. `"1234"` at `0x7fffffffffffffe6`), but the program reads random
+  bytes there. It happens with gem5's own `configs/deprecated/example/se.py`
+  too, so it is not caused by our config. QEMU user mode is fine.
+- Root cause not isolated (time-boxed). Something overwrites the top of the initial
+  stack page between load and `main`.
+- **Workaround:** gem5 builds take their arguments from a compile-time string
+  (`-DBENCH_ARGS`), one binary per variant (`workloads/Makefile`).
+- **Safeguard:** `make check` records each variant's QEMU output, and
+  `scripts/parse_stats.py` marks every gem5 run whose checksum differs. Any other
+  memory corruption would show up the same way.
+
+### First m5op macro was wrong
+- The first `roi_begin()/roi_end()` set `a0/a1` in one asm statement and issued the
+  m5op in another. gem5 writes the op's result into `a0`, and gcc kept a live value in
+  `a0` between the two statements. Fixed by emitting argument setup and the op as one
+  asm statement that declares `a0/a1` clobbered.
+
+### `pattern` workload redesigned
+- Version 1 used a *random* pattern of period P. Tournament got period 32 and 64
+  more accurate than period 16, which contradicts "needs P bits of history". The
+  reason is that a random pattern's position is identified by any ~log2(P)+few
+  history bits, so it doesn't need P bits.
+- Version 2 uses the loop-exit shape: P−1 taken, then 1 not taken. This really
+  needs P−1 history bits. With tournament (11-bit local history):
+  P = 4, 8 are perfect; P = 16, 32, 64 miss exactly one branch per period:
+  accuracy 97.92 / 98.96 / 99.48 %, matching 1 − 1/(3P) exactly. Each period has
+  3P conditional branches (pattern branch, wrap-around branch, loop branch), and the
+  wrap-around branch is predicted correctly from global history once the pattern
+  branch resolves.
+
+### Smoke test (tournament, default sizes) matches theory
+| workload | cond. accuracy | expectation |
+|---|---|---|
+| sorted | 100.0 % | trivial |
+| random | 74.8 % | data branch ~50 %, loop branch ~100 % → ~75 % |
+| biased | 94.6 % | 90 % data branch + loop branch → ~95 % |
+| correlated | 69.1 % (401,553 misses) | 2 random branches × 200 K misses = 400 K; XOR branch learned |
+| ptrchase | 100 %, IPC 0.01, 400 K L2 misses | memory-bound control case |
+
+### Stats used
+- Committed counts: `branchPred.committed_0::DirectCond` and
+  `branchPred.mispredicted_0::DirectCond`. `branchPred.condPredicted` also counts
+  wrong-path lookups, so it's used only as a wrong-path proxy
+  (`lookups_per_branch`).
+- The first stats dump is the region of interest (reset at kernel start, dump at end).
+
+### Upstream gem5 issue found
+- `GshareBP` (src/cpu/pred/gshare.{hh,cc}) still derives from `BPredUnit`, not
+  `ConditionalPredictor`, and implements the old interface. It compiles, but it
+  can't be used as `conditionalBranchPred`. Porting it is step 1 of our modification.
+
+### First `compare` run (8 predictors × 13 workloads): two workload flaws found
+- **`random` was memorizable.** Version 1 made 20 passes over the same 32 K-element
+  array. Big predictors learned the repeated sequence: TAGE-SC-L 64KB got 53 MPKI and
+  L-TAGE 61, against ~78 for bimodal, on a branch that should be a coin flip. Version
+  2 makes one pass over 256 K elements (fits in L2). `biased` had the same flaw.
+- **`correlated` had no correlated branch.** All predictors, bimodal included,
+  scored ~111 MPKI. gcc threaded the jumps: inside each path it already knew b1 and
+  b2, so it deleted the `b1 ^ b2` branch. Version 2 hides `b3` behind an empty asm
+  with a `"+r"` operand. The disassembly now shows three separate `beqz` branches.
+- Both flaws only surfaced because the results disagreed with theory. That's why
+  every workload has a predicted outcome before it's run.
+
+### History-length validation (pattern sweep) matches theory
+Each iteration of the `pattern` kernel has 3 conditional branches, so a period-P
+loop-exit pattern needs ~3P bits of **global** history, or ~P bits of **local**
+history.
+
+| predictor | history | P that should fail | observed failures (MPKI > 0) |
+|---|---|---|---|
+| bimodal | none | all | 4, 8, 16, 32, 64 |
+| tournament | 11-bit local | P > ~11 | 16, 32, 64 |
+| bi-mode | ~13-bit global | 3P > 13 → P ≥ 8 | 8, 16, 32, 64 |
+| TAGE | 130-bit global max | 3P > 130 → P = 64 | 64 (plus 4, see below) |
+| L-TAGE, TAGE-SC-L | TAGE + loop predictor | none | none |
+
+- **Open anomaly:** plain TAGE fails P = 4 (26 MPKI, exactly half of bimodal's) but
+  handles P = 8–32. MPP-8KB also does worse at P = 4 than P = 8. Not yet explained.
+  Possibilities are TAGE's minimum history (5) interacting with the 12-branch
+  period, or speculative-history handling in a very tight loop. Investigate later or
+  report as open.
+
+### Branch effects isolated from memory effects
+- L2 misses are essentially the same for every predictor (ptrchase 400,000 on all 8;
+  bfs 25,554–25,556; sort within 1.2 %, the spread coming from wrong-path loads).
+- Indirect mispredictions are identical across predictors (same indirect predictor),
+  so IPC differences come from the conditional predictor.
+
+### Fixed workloads re-validated (conditional MPKI, all checksums ok)
+| workload | bimodal | tournament | bi-mode | TAGE | TAGE-SC-L 64KB | MPP-8KB |
+|---|---|---|---|---|---|---|
+| random | 76.9 | 77.2 | 77.4 | 77.3 | 76.9 | 76.9 |
+| correlated | 130.6 | 88.9 | 92.6 | 87.2 | 87.0 | 106.7 |
+| biased | 16.0 | 16.1 | 16.1 | 15.0 | 14.6 | 14.8 |
+- `random` is now flat across predictors (±0.5 MPKI): the "nothing helps" case.
+- `correlated`: theory says bimodal misses 600 K (two random branches + the XOR
+  branch), global-history predictors 400 K. Ratio 1.5; measured 130.6 / 87.0 = 1.50.
+  MPP-8KB learns the XOR branch only partly (106.7).
+
+### Size units differ between gem5 predictors
+- `LocalBP.localPredictorSize` is in **bits** (`localPredictorSets = size / localCtrBits`).
+  `TournamentBP` and `BiModeBP` sizes are in **counters**. The first compare run therefore
+  gave bimodal 1,024 counters (2 Kbit), not 2,048. `bp_se.py` now converts, so `--entries`
+  always counts 2-bit counters, and the bimodal compare runs were redone.
+
+### gshare port validated (2,048 counters, 11-bit history)
+- Patch: `gem5-patches/0001-gshare-port.patch` (gem5 branch `bp-project`).
+- Behaves as an 11-bit global-history predictor should: random 77.4 (no help),
+  pattern P=4 perfect (3P = 12 ≈ 11 bits), P ≥ 8 one miss per period, sorted ≈ 0.
+- **correlated: 99.4 MPKI**, only partway between bimodal (130.6) and TAGE (87.2).
+  The XOR branch depends only on the last 2 outcomes, but gshare indexes with all
+  11 history bits. The other 9 bits hold random outcomes from earlier iterations,
+  so each (branch, outcome) pair is spread over up to 2^9 table entries that each
+  train rarely and alias with other branches. That is *history dilution*. TAGE
+  avoids it by also having short-history tables. Expected fix: a shorter history
+  (`--hist`); to be checked in the history sweep.
+- **bfs: gshare 21.5 MPKI, worse than bimodal (19.4).** Mostly-biased branches pay
+  the dilution and aliasing cost without gaining from history. This motivates the
+  planned bias filter.
+- Bimodal re-run with the corrected size (2,048 counters): results are unchanged to
+  within 0.01 MPKI. These kernels have few static branches, so there is no aliasing
+  at either size.

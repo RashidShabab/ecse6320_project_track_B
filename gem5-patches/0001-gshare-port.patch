@@ -1,0 +1,217 @@
+From f12da8d70ae148ba1aa31920a2dfe0e67c7a12e9 Mon Sep 17 00:00:00 2001
+From: Rashid Shabab <noreply@example.com>
+Date: Thu, 19 Nov 2026 14:28:48 -0500
+Subject: [PATCH] cpu/pred: port GshareBP to the ConditionalPredictor interface
+
+- derive from ConditionalPredictor instead of BPredUnit
+- lookup() returns Prediction; add branchPlaceholder()
+- new global_history_bits parameter (0 = log2(table size)); longer
+  histories are XOR-folded into the index
+- train counters on conditional branches only
+- mask the restored history on squash
+
+---
+ src/cpu/pred/BranchPredictor.py |  6 +++-
+ src/cpu/pred/gshare.cc          | 60 ++++++++++++++++++++++++++-------
+ src/cpu/pred/gshare.hh          | 18 ++++++----
+ 3 files changed, 64 insertions(+), 20 deletions(-)
+
+diff --git a/src/cpu/pred/BranchPredictor.py b/src/cpu/pred/BranchPredictor.py
+index 4ab5445..2adfd3a 100644
+--- a/src/cpu/pred/BranchPredictor.py
++++ b/src/cpu/pred/BranchPredictor.py
+@@ -1221,13 +1221,17 @@ class MultiperspectivePerceptronTAGE8KB(MultiperspectivePerceptronTAGE):
+     statistical_corrector = MPP_StatisticalCorrector_8KB()
+ 
+ 
+-class GshareBP(BranchPredictor):
++class GshareBP(ConditionalPredictor):
+     type = "GshareBP"
+     cxx_class = "gem5::branch_prediction::GshareBP"
+     cxx_header = "cpu/pred/gshare.hh"
+ 
+     global_predictor_size = Param.Unsigned(512, "Size of global predictor")
+     global_counter_bits = Param.Unsigned(2, "Bits per counter")
++    global_history_bits = Param.Unsigned(
++        0,
++        "Global history length in bits; 0 = log2(global_predictor_size)",
++    )
+ 
+ 
+ # 64KB ITTAGE indirect branch predictor as described in
+diff --git a/src/cpu/pred/gshare.cc b/src/cpu/pred/gshare.cc
+index d97c77a..f884efe 100644
+--- a/src/cpu/pred/gshare.cc
++++ b/src/cpu/pred/gshare.cc
+@@ -43,9 +43,11 @@ namespace branch_prediction
+ {
+ 
+ GshareBP::GshareBP(const GshareBPParams &params)
+-    : BPredUnit(params),
++    : ConditionalPredictor(params),
+       globalHistoryReg(params.numThreads, 0),
+-      globalHistoryBits(ceilLog2(params.global_predictor_size)),
++      globalHistoryBits(params.global_history_bits
++                            ? params.global_history_bits
++                            : ceilLog2(params.global_predictor_size)),
+       globalPredictorSize(params.global_predictor_size),
+       globalCtrBits(params.global_counter_bits),
+       globalCtrs(globalPredictorSize, SatCounter8(globalCtrBits))
+@@ -54,6 +56,9 @@ GshareBP::GshareBP(const GshareBPParams &params)
+     if (!isPowerOf2(globalPredictorSize)) {
+         fatal("Invalid global history predictor size.\n");
+     }
++    if (globalHistoryBits > 32) {
++        fatal("gshare global history is limited to 32 bits.\n");
++    }
+     historyRegisterMask = mask(globalHistoryBits);
+     globalHistoryMask = globalPredictorSize - 1;
+     takenThreshold = (1ULL << (globalCtrBits - 1)) - 1;
+@@ -70,9 +75,33 @@ GshareBP::uncondBranch(ThreadID tid, Addr pc, void *&bp_history)
+     BPHistory *history = new BPHistory;
+     history->globalHistoryReg = globalHistoryReg[tid];
+     history->finalPred = true;
++    history->uncond = true;
+     bp_history = static_cast<void *>(history);
+ }
+ 
++void
++GshareBP::branchPlaceholder(ThreadID tid, Addr pc, bool uncond,
++                            void *&bp_history)
++{
++    // Only create a history object; do not touch predictor state.
++    uncondBranch(tid, pc, bp_history);
++}
++
++/*
++ * Index = (PC >> instShiftAmt) XOR global history, masked to the table size.
++ * With history longer than log2(table size), the history is folded by XOR so all
++ * of its bits contribute to the index.
++ */
++unsigned
++GshareBP::index(ThreadID tid, Addr pc, unsigned hist) const
++{
++    const unsigned idx_bits = ceilLog2(globalPredictorSize);
++    unsigned folded = 0;
++    for (unsigned h = hist; h; h >>= idx_bits)
++        folded ^= h & globalHistoryMask;
++    return ((pc >> instShiftAmt) ^ folded) & globalHistoryMask;
++}
++
+ void
+ GshareBP::updateHistories(ThreadID tid, Addr pc, bool uncond, bool taken,
+                           Addr target, const StaticInstPtr &inst,
+@@ -100,12 +129,11 @@ GshareBP::squash(ThreadID tid, void *&bp_history)
+  * the global history register and a branch's PC is used to
+  * index into the counter, which both present a prediction.
+  */
+-bool
++Prediction
+ GshareBP::lookup(ThreadID tid, Addr branchAddr, void *&bp_history)
+ {
+     unsigned globalHistoryIdx =
+-        (((branchAddr >> instShiftAmt) ^ globalHistoryReg[tid]) &
+-         globalHistoryMask);
++        index(tid, branchAddr, globalHistoryReg[tid]);
+ 
+     assert(globalHistoryIdx < globalPredictorSize);
+ 
+@@ -114,9 +142,10 @@ GshareBP::lookup(ThreadID tid, Addr branchAddr, void *&bp_history)
+     BPHistory *history = new BPHistory;
+     history->globalHistoryReg = globalHistoryReg[tid];
+     history->finalPred = final_prediction;
++    history->uncond = false;
+     bp_history = static_cast<void *>(history);
+ 
+-    return final_prediction;
++    return predictWithDefaultLatency(final_prediction);
+ }
+ 
+ /* Updates the counter values based on the actual branch
+@@ -133,20 +162,25 @@ GshareBP::update(ThreadID tid, Addr branchAddr, bool taken, void *&bp_history,
+     // We do not update the counters speculatively on a squash.
+     // We just restore the global history register.
+     if (squashed) {
+-        globalHistoryReg[tid] = (history->globalHistoryReg << 1) | taken;
++        globalHistoryReg[tid] =
++            ((history->globalHistoryReg << 1) | taken) & historyRegisterMask;
+         return;
+     }
+ 
+     unsigned globalHistoryIdx =
+-        (((branchAddr >> instShiftAmt) ^ history->globalHistoryReg) &
+-         globalHistoryMask);
++        index(tid, branchAddr, history->globalHistoryReg);
+ 
+     assert(globalHistoryIdx < globalPredictorSize);
+ 
+-    if (taken) {
+-        globalCtrs[globalHistoryIdx]++;
+-    } else {
+-        globalCtrs[globalHistoryIdx]--;
++    // Only conditional branches train the counters (port change: the old
++    // BPredUnit-based version also trained on unconditional branches, which
++    // are always taken and only add aliasing).
++    if (!history->uncond) {
++        if (taken) {
++            globalCtrs[globalHistoryIdx]++;
++        } else {
++            globalCtrs[globalHistoryIdx]--;
++        }
+     }
+     delete history;
+     bp_history = nullptr;
+diff --git a/src/cpu/pred/gshare.hh b/src/cpu/pred/gshare.hh
+index 2b2092d..9db4697 100644
+--- a/src/cpu/pred/gshare.hh
++++ b/src/cpu/pred/gshare.hh
+@@ -35,7 +35,7 @@
+ #define __CPU_PRED_GSHARE_PRED_HH__
+ 
+ #include "base/sat_counter.hh"
+-#include "cpu/pred/bpred_unit.hh"
++#include "cpu/pred/conditional.hh"
+ #include "params/GshareBP.hh"
+ 
+ namespace gem5
+@@ -52,19 +52,23 @@ namespace branch_prediction
+  * taken and not taken counters.
+  */
+ 
+-class GshareBP : public BPredUnit
++class GshareBP : public ConditionalPredictor
+ {
+   public:
+     GshareBP(const GshareBPParams &params);
+-    bool lookup(ThreadID tid, Addr pc, void *&bp_history);
++    Prediction lookup(ThreadID tid, Addr pc, void *&bp_history) override;
++    void branchPlaceholder(ThreadID tid, Addr pc, bool uncond,
++                           void *&bp_history) override;
+     void updateHistories(ThreadID tid, Addr pc, bool uncond, bool taken,
+                          Addr target, const StaticInstPtr &inst,
+-                         void *&bp_history);
+-    void squash(ThreadID tid, void *&bp_history);
++                         void *&bp_history) override;
++    void squash(ThreadID tid, void *&bp_history) override;
+     void update(ThreadID tid, Addr pc, bool taken, void *&bp_history,
+-                bool squashed, const StaticInstPtr &inst, Addr target);
++                bool squashed, const StaticInstPtr &inst,
++                Addr target) override;
+ 
+   private:
++    unsigned index(ThreadID tid, Addr pc, unsigned hist) const;
+     void updateGlobalHistReg(ThreadID tid, bool taken);
+     void uncondBranch(ThreadID tid, Addr pc, void *&bp_history);
+ 
+@@ -72,6 +76,8 @@ class GshareBP : public BPredUnit
+     {
+         unsigned globalHistoryReg;
+         bool finalPred;
++        /** Unconditional branch: updates history only, never the table. */
++        bool uncond;
+     };
+ 
+     std::vector<unsigned> globalHistoryReg;
+-- 
+2.53.0
+
