@@ -36,8 +36,26 @@ EXPERIMENTS = {
     "compare": [dict(bp=["bimodal", "gshare", "tournament", "bimode", "tage", "ltage",
                          "tagescl8", "tagescl64", "mpp8"], wl=ALL)],
     # Table-size sweep for the table-based predictors.
-    "size": [dict(bp=["bimodal", "tournament", "bimode"],
+    "size": [dict(bp=["bimodal", "tournament", "bimode", "gshare"],
                   entries=[256, 1024, 4096, 16384, 65536], wl=ALL)],
+    # Main experiment: filtered gshare vs. gshare at equal storage.
+    # gshare eN (2N bits) vs. fgshare e(N/2) = N/2 counters + N/4 filter entries x 4 bits.
+    "filter": [
+        dict(bp=["gshare"], entries=[256, 1024, 4096, 16384], wl=ALL),
+        dict(bp=["fgshare"], entries=[128, 512, 2048, 8192], wl=ALL),
+        # biased branches also kept out of the global history
+        dict(bp=["fgshare"], entries=[128, 512, 2048, 8192], nohist=[1], wl=ALL),
+        # regression check: no filter, same history -> must equal gshare-e2048 exactly
+        dict(bp=["fgshare"], entries=[2048], filt=[0], hist=[11], wl=ALL),
+        # confidence threshold (3 bits is the default above)
+        dict(bp=["fgshare"], entries=[512], conf=[1, 2, 4, 5], wl=ALL),
+        # smaller filters (under budget) at the 1K-counter budget
+        dict(bp=["fgshare"], entries=[512], filt=[32, 64, 128], wl=ALL),
+    ],
+    # gshare history-length sweep at 2048 counters (tests the dilution explanation).
+    "hist": [dict(bp=["gshare"], entries=[2048], hist=[1, 2, 4, 6, 8, 11, 14, 18, 24],
+                  wl=["correlated", "bfs", "sort", "interp", "biased", "pattern8",
+                      "pattern16"])],
     # Misprediction penalty: deeper front end and bigger window.
     "penalty": [dict(bp=["bimodal", "tagescl64"], extra=[0, 4, 8, 16], wl=ALL),
                 dict(bp=["bimodal", "tagescl64"], rob=[64, 128, 256, 512], wl=ALL)],
@@ -47,6 +65,10 @@ EXPERIMENTS = {
 def run_name(cfg):
     parts = [cfg["bp"]]
     if "entries" in cfg: parts.append(f"e{cfg['entries']}")
+    if "hist" in cfg: parts.append(f"h{cfg['hist']}")
+    if "filt" in cfg: parts.append(f"f{cfg['filt']}")
+    if "conf" in cfg: parts.append(f"c{cfg['conf']}")
+    if cfg.get("nohist"): parts.append("nh")
     if "extra" in cfg: parts.append(f"d{cfg['extra']}")
     if "rob" in cfg: parts.append(f"rob{cfg['rob']}")
     parts.append(cfg["wl"])
@@ -64,6 +86,10 @@ def command(cfg, outdir):
     cmd = [str(GEM5), "-r", "-e", "-d", str(outdir), str(ROOT / "configs" / "bp_se.py"),
            "--bp", cfg["bp"], "--binary", str(WL / f"{cfg['wl']}.gem5")]
     if "entries" in cfg: cmd += ["--entries", str(cfg["entries"])]
+    if "hist" in cfg: cmd += ["--hist", str(cfg["hist"])]
+    if "filt" in cfg: cmd += ["--filter-entries", str(cfg["filt"])]
+    if "conf" in cfg: cmd += ["--filter-conf", str(cfg["conf"])]
+    if cfg.get("nohist"): cmd += ["--filtered-out-of-history"]
     if "extra" in cfg: cmd += ["--extra-frontend-delay", str(cfg["extra"])]
     if "rob" in cfg: cmd += ["--rob", str(cfg["rob"])]
     return cmd

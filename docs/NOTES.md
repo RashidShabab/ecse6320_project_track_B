@@ -136,3 +136,33 @@ history.
 - Bimodal re-run with the corrected size (2,048 counters): results are unchanged to
   within 0.01 MPKI. These kernels have few static branches, so there is no aliasing
   at either size.
+
+## 2026-12-06
+
+### FilteredGshareBP (gem5-patches/0002-filtered-gshare)
+- Design: per-PC filter entry = last outcome + 3-bit run-length counter (resets on a
+  direction change). Saturated (7 repeats) -> the filter predicts, and gshare is trained
+  only if the filter was wrong. Option `filtered_in_history=False` also keeps filtered
+  branches out of the global history.
+- Storage matching: fgshare with N/2 counters + N/4 filter entries x 4 bits = 2N bits =
+  gshare with N counters. Default history = log2(N), the matched gshare's history.
+- New SimObject in its own files (not a GshareBP subclass), so the ported gshare stays
+  untouched; added to the gem5 tree by `apply.py`.
+- Unit tests against stub gem5 headers (`test/run_tests.sh`, ASan + UBSan):
+  - filter_size = 0 reproduces a separate re-implementation of the ported gshare exactly
+    (2 sizes x 3 history lengths x 3 traces);
+  - injected wrong-path branches + squashes leave committed misses unchanged;
+  - synthetic trace (40 branches 99 % biased + the XOR triple), misses gshare vs fgshare:
+    256 counters 88.7 K vs 38.2 K, 1 K 58.4 K vs 33.8 K, 4 K 32.4 K vs 30.7 K. The gain
+    shrinks as the table grows, as predicted;
+  - keeping biased branches out of history: loop-exit P = 8 drops from 12.5 K misses to
+    32 (the history now spans the whole period), but the biased mix gets much worse
+    (82.5 K at 256). Interpretation: a biased branch that just flipped is unfiltered for
+    its next ~8 executions, and its gshare index then comes from a history made mostly of
+    random outcomes. To confirm in gem5.
+
+### Storage of the `compare` configurations
+`parse_stats.py` now reports `storage_bits` from config.ini. Default sizes are far from
+matched: bimodal 4 Kbit, gshare 4.1 Kbit, bi-mode 49 Kbit, tournament 59 Kbit, MPP 66 Kbit,
+TAGE-SC-L 64/512 Kbit (TAGE and L-TAGE have no stated budget in gem5). So `compare`
+shows mechanisms, not cost-efficiency; the `size` and `filter` sweeps are storage-matched.

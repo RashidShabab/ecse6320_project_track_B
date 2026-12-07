@@ -37,7 +37,8 @@ from gem5.resources.resource import BinaryResource
 from gem5.simulate.simulator import Simulator
 
 
-def make_conditional(name: str, entries: int, hist: int = 0):
+def make_conditional(name: str, entries: int, hist: int = 0, filt: int = -1,
+                     conf: int = 3, filt_in_hist: bool = True):
     """Return a conditional predictor. `entries` scales the table-based ones
     (number of 2-bit counters in the main table); TAGE variants use their
     published fixed budgets."""
@@ -59,6 +60,19 @@ def make_conditional(name: str, entries: int, hist: int = 0):
         # Ported to ConditionalPredictor on gem5 branch bp-project
         # (gem5-patches/0001-gshare-port.patch). hist=0 -> log2(entries).
         return GshareBP(global_predictor_size=entries, global_history_bits=hist)
+    if name == "fgshare":
+        # gem5-patches/0002-filtered-gshare. `entries` = gshare table counters,
+        # `filt` = filter entries of (1 + conf) bits; default entries/2, which with
+        # conf=3 gives exactly the storage of a plain gshare with 2*entries counters.
+        # hist=0 -> log2(2*entries), the history of that storage-matched gshare.
+        from m5.objects import FilteredGshareBP
+        return FilteredGshareBP(
+            global_predictor_size=entries,
+            global_history_bits=hist or (entries * 2).bit_length() - 1,
+            filter_size=entries // 2 if filt < 0 else filt,
+            filter_conf_bits=conf,
+            filtered_in_history=filt_in_hist,
+        )
     if name == "tage":
         return TAGE()
     if name == "ltage":
@@ -79,7 +93,13 @@ parser.add_argument("--entries", type=int, default=2048,
                          "table; tournament/bimode: local table, global and "
                          "choice tables are 4x)")
 parser.add_argument("--hist", type=int, default=0,
-                    help="gshare global-history bits (0 = log2(entries))")
+                    help="gshare/fgshare global-history bits (0 = default, see make_conditional)")
+parser.add_argument("--filter-entries", type=int, default=-1,
+                    help="fgshare: bias-filter entries (-1 = entries/2, 0 = no filter)")
+parser.add_argument("--filter-conf", type=int, default=3,
+                    help="fgshare: run-length confidence bits per filter entry")
+parser.add_argument("--filtered-out-of-history", action="store_true",
+                    help="fgshare: do not shift filtered branches into the history")
 parser.add_argument("--binary", required=True)
 parser.add_argument("--rob", type=int, default=192, help="ROB entries")
 parser.add_argument("--extra-frontend-delay", type=int, default=0,
@@ -92,7 +112,9 @@ opts = parser.parse_args()
 processor = SimpleProcessor(cpu_type=CPUTypes.O3, isa=ISA.RISCV, num_cores=1, clk_freq=opts.clk)
 cpu = processor.cores[0].core
 cpu.branchPred = BranchPredictor(
-    conditionalBranchPred=make_conditional(opts.bp, opts.entries, opts.hist),
+    conditionalBranchPred=make_conditional(
+        opts.bp, opts.entries, opts.hist, opts.filter_entries, opts.filter_conf,
+        not opts.filtered_out_of_history),
     # rv64gc has 2-byte compressed instructions, so only bit 0 of the PC is always 0.
     instShiftAmt=1,
 )

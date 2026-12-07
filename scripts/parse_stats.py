@@ -76,6 +76,75 @@ def metrics(stats):
     }
 
 
+def log2(n):
+    return int(n).bit_length() - 1
+
+
+def predictor_params(run_dir):
+    """key=value pairs of the conditional predictor's section in config.ini."""
+    params, inside = {}, False
+    cfg = run_dir / "config.ini"
+    if not cfg.exists():
+        return params
+    for line in cfg.read_text().splitlines():
+        if line.startswith("["):
+            inside = line.endswith(".branchPred.conditionalBranchPred]")
+            continue
+        if inside and "=" in line:
+            k, _, v = line.partition("=")
+            params[k] = v
+    return params
+
+
+# Published budgets of gem5's fixed-size predictors (bits). TAGE and L-TAGE have
+# no stated budget in gem5, so they are left blank.
+FIXED_BITS = {"TAGE_SC_L_8KB": 8 * 8192, "TAGE_SC_L_64KB": 64 * 8192}
+
+
+def storage_bits(p):
+    """Predictor storage in bits (tables + history registers), the hardware-cost proxy.
+    Counts the direction predictor only; BTB, RAS and indirect predictor are shared."""
+    t = p.get("type", "")
+    n = lambda k: int(p[k])
+    if t == "LocalBP":  # localPredictorSize is already in bits
+        return n("localPredictorSize")
+    if t == "GshareBP":
+        hist = n("global_history_bits") or log2(n("global_predictor_size"))
+        return n("global_predictor_size") * n("global_counter_bits") + hist
+    if t == "FilteredGshareBP":
+        hist = n("global_history_bits") or log2(n("global_predictor_size"))
+        return (n("global_predictor_size") * n("global_counter_bits")
+                + n("filter_size") * (1 + n("filter_conf_bits")) + hist)
+    if t == "TournamentBP":
+        return (n("localPredictorSize") * n("localCtrBits")
+                + n("localHistoryTableSize") * log2(n("localPredictorSize"))
+                + n("globalPredictorSize") * n("globalCtrBits")
+                + n("choicePredictorSize") * n("choiceCtrBits")
+                + log2(n("globalPredictorSize")))
+    if t == "BiModeBP":  # taken + not-taken direction tables, plus the choice table
+        return (2 * n("globalPredictorSize") * n("globalCtrBits")
+                + n("choicePredictorSize") * n("choiceCtrBits")
+                + log2(n("globalPredictorSize")))
+    if t.startswith("MultiperspectivePerceptron") and "budgetbits" in p:
+        return n("budgetbits")
+    return FIXED_BITS.get(t, "")
+
+
+def filter_metrics(stats):
+    """FilteredGshareBP's own counters (empty for other predictors)."""
+    committed = get(stats, "filter.committed", None)
+    if committed is None:
+        return {"filtered_frac": "", "filter_mispred": "", "gshare_mispred": "",
+                "gshare_updates": ""}
+    filtered = get(stats, "filter.committedFiltered")
+    return {
+        "filtered_frac": filtered / committed if committed else 0,
+        "filter_mispred": get(stats, "filter.filteredMispred"),
+        "gshare_mispred": get(stats, "filter.gshareMispred"),
+        "gshare_updates": get(stats, "filter.gshareUpdates"),
+    }
+
+
 def expected_checksums():
     exp = {}
     f = ROOT / "workloads" / "build" / "expected.txt"
@@ -103,15 +172,19 @@ def main():
         if not st.exists() or st.stat().st_size == 0:
             print(f"missing: {run.name}", file=sys.stderr)
             continue
-        # run names are <bp>[-e<entries>][-d<extra>][-rob<n>]-<workload>
+        # run names are <bp>[-e<entries>][-h<hist>][-f<filter>][-c<conf>][-nh]
+        # [-d<extra>][-rob<n>]-<workload>
         parts = run.name.split("-")
         bp, wl = parts[0], parts[-1]
         knobs = "-".join(parts[1:-1])
         ok = checksum_ok(run, wl, expected)
         if ok != "ok":
             print(f"checksum {ok}: {run.name}", file=sys.stderr)
+        stats = first_dump(st)
         rows.append({"run": run.name, "bp": bp, "knobs": knobs, "workload": wl,
-                     "checksum": ok, **metrics(first_dump(st))})
+                     "checksum": ok, **metrics(stats),
+                     "storage_bits": storage_bits(predictor_params(run)),
+                     **filter_metrics(stats)})
     out = ROOT / "results" / f"{exp}.csv"
     with out.open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
