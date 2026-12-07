@@ -1,0 +1,15 @@
+# Predictor configurations for RTL simulation and synthesis.
+# Budgets match the gem5 `filter` experiment: gshare with N counters (2N bits) vs.
+# fgshare with N/2 counters + N/4 filter entries x 4 bits, same history length.
+# name      G      F      H   C  INH
+g256        256    0      8   3  1
+fg128       128    64     8   3  1
+fg128nh     128    64     8   3  0
+g1024       1024   0      10  3  1
+fg512       512    256    10  3  1
+fg512nh     512    256    10  3  0
+fg512c2     512    256    10  2  1
+fg512h16    512    256    16  3  1
+g4096       4096   0      12  3  1
+fg2048      2048   1024   12  3  1
+edge2       2      1      1   1  1

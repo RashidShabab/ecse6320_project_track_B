@@ -6,3 +6,4 @@ __pycache__/
 results/raw/
 # Course handout, not ours to publish
 ECSE4320_6320_TrackB_Projects.pdf
+rtl/build/

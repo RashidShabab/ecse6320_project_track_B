@@ -15,6 +15,9 @@ Claude (Anthropic), used as a coding and writing assistant inside the project fo
 - **Scripts.** Claude added the `fgshare` option to `configs/bp_se.py`, the `filter` and
   `hist` experiments to `scripts/run_matrix.py`, the storage and filter columns to
   `scripts/parse_stats.py`, and wrote `scripts/plot.py`.
+- **RTL (`rtl/`).** Claude wrote the SystemVerilog predictor, the testbench, the golden-vector
+  generator, the Python transcription used to check the RTL equations, and the Yosys and
+  Cadence scripts. _TODO: what you checked or changed after running Icarus/Yosys/Genus._
 - **Documents.** Claude drafted this README and this note.
 - _TODO: earlier work (workloads, config, validation runs, NOTES.md): which parts did AI
   help with?_

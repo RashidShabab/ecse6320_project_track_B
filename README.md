@@ -12,6 +12,8 @@ What this repository contains:
   (upstream's version no longer attaches to a CPU);
 - `FilteredGshareBP`, a new gem5 predictor: gshare plus a bias filter, with an option to
   also keep filtered branches out of the global history;
+- an RTL implementation of the same predictor, checked in simulation (Icarus) against the
+  gem5 model; synthesis (Yosys, Cadence Genus) scripts included, not yet run;
 - 9 RISC-V microbenchmarks (13 variants) with a predicted outcome for each, and the
   scripts, configs, raw data and plots for every experiment.
 
@@ -29,6 +31,7 @@ validation, decisions), and `docs/AI_USE.md` for how AI tools were used.
 | `scripts/run_matrix.py` | Runs an experiment matrix in parallel (resumable) |
 | `scripts/parse_stats.py` | One CSV per experiment: ROI metrics, checksum check, storage bits |
 | `scripts/plot.py` | Figures in `results/plots/` and the summary tables |
+| `rtl/` | SystemVerilog filtered gshare (and gshare baseline), testbench, Yosys and Cadence flows; see `rtl/README.md` |
 | `results/<exp>.csv` | Parsed results; raw gem5 output goes in `results/raw/` (archived separately, see below) |
 
 ## Requirements

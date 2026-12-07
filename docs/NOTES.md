@@ -166,3 +166,20 @@ history.
 matched: bimodal 4 Kbit, gshare 4.1 Kbit, bi-mode 49 Kbit, tournament 59 Kbit, MPP 66 Kbit,
 TAGE-SC-L 64/512 Kbit (TAGE and L-TAGE have no stated budget in gem5). So `compare`
 shows mechanisms, not cost-efficiency; the `size` and `filter` sweeps are storage-matched.
+
+### RTL (rtl/)
+- `filtered_gshare.sv`: one module for both predictors (FILTER_ENTRIES = 0 is gshare).
+  Single-cycle combinational predict; fix (misprediction repair) and update (commit) ports;
+  `pred_meta` plays the role of gem5's BPHistory.
+- Golden vectors come from the gem5 C++ model itself (`tb/gen_vectors.cc`), not from a second
+  re-implementation. The testbench adds random wrong-path predictions before each repair.
+- No HDL simulator was available when it was written, so the RTL equations were transcribed
+  bit for bit into Python (`tb/rtl_transcript.py`): it matches the C++ vectors on all 11
+  configurations x 4 traces, with up to 5 wrong-path predictions per misprediction.
+  Icarus 12.0 (`run_sim.sh`), 2026-12-06: 48 / 48 runs pass (12 configs x 4 traces), and
+  44 / 44 with up to 5 wrong-path predictions per misprediction. 10 injected RTL bugs are all
+  caught. Verilator lint clean apart from an intended width truncation (`FMASK`).
+  Yosys 0.71 (YoWASP, pip, no sudo): fg128 synthesizes; generic flow 520 FFs = storage budget,
+  xc7 flow maps the tables to LUTRAM. Full `synth/run_synth.sh` and Genus still to do.
+- Side observation from the vectors: the period-8 loop with its back-edge jump needs 16
+  history bits; fg512 with H = 10 misses every exit, with H = 16 almost none (21 / 8000).
