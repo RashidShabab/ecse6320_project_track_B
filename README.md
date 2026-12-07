@@ -24,7 +24,8 @@ validation, decisions), and `docs/AI_USE.md` for how AI tools were used.
 | `configs/bp_se.py` | gem5 config: O3 core, 32 KiB L1I/L1D, 512 KiB L2, DDR4; `--bp` picks the predictor |
 | `workloads/` | Benchmarks (`*.c`, `bench.h`) and `Makefile` (QEMU and gem5 builds, `make check`) |
 | `gem5-patches/0001-gshare-port.patch` | gshare port (git format-patch) |
-| `gem5-patches/0002-filtered-gshare/` | `FilteredGshareBP` sources, `apply.py`, standalone unit tests |
+| `gem5-patches/0002-filtered-gshare.patch` | `FilteredGshareBP` (git format-patch, applies on top of 0001) |
+| `gem5-patches/0002-filtered-gshare/` | `FilteredGshareBP` sources, `apply.py` (alternative to `git am`), standalone unit tests |
 | `scripts/run_matrix.py` | Runs an experiment matrix in parallel (resumable) |
 | `scripts/parse_stats.py` | One CSV per experiment: ROI metrics, checksum check, storage bits |
 | `scripts/plot.py` | Figures in `results/plots/` and the summary tables |
@@ -42,7 +43,7 @@ validation, decisions), and `docs/AI_USE.md` for how AI tools were used.
 # 1. gem5 with both predictor patches (on a branch of gem5 stable)
 cd ~/gem5 && git checkout -b bp-project 9d36889
 git am <repo>/gem5-patches/0001-gshare-port.patch
-python3 <repo>/gem5-patches/0002-filtered-gshare/apply.py ~/gem5
+git am <repo>/gem5-patches/0002-filtered-gshare.patch
 scons build/RISCV/gem5.opt -j$(nproc)
 
 # 2. workloads, and expected checksums from QEMU
