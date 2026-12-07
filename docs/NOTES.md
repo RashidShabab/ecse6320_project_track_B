@@ -179,7 +179,45 @@ shows mechanisms, not cost-efficiency; the `size` and `filter` sweeps are storag
   Icarus 12.0 (`run_sim.sh`), 2026-12-06: 48 / 48 runs pass (12 configs x 4 traces), and
   44 / 44 with up to 5 wrong-path predictions per misprediction. 10 injected RTL bugs are all
   caught. Verilator lint clean apart from an intended width truncation (`FMASK`).
-  Yosys 0.71 (YoWASP, pip, no sudo): fg128 synthesizes; generic flow 520 FFs = storage budget,
-  xc7 flow maps the tables to LUTRAM. Full `synth/run_synth.sh` and Genus still to do.
+  Yosys 0.71 (YoWASP, pip, no sudo), all 10 configs x 2 flows (`synth/run_synth.sh`,
+  copy of the summary in `results/rtl_synth.csv`). Generic flow: FFs = storage bits in every
+  config. At equal storage fgshare is within ~1 % of gshare in cells and LUTs (halving the
+  gshare table pays for the filter), but its xc7 logic depth is 8-14 levels longer (filter
+  saturation check + mux in front of the output). Genus still to do.
 - Side observation from the vectors: the period-8 loop with its back-edge jump needs 16
   history bits; fg512 with H = 10 misses every exit, with H = 16 almost none (21 / 8000).
+
+### `filter` experiment (gem5, 260 runs, all checksums ok)
+Storage-matched pairs: gshare N counters vs fgshare N/2 counters + N/4 filter entries
+(520 / 2,058 / 8,204 / 32,782 bits, identical in each pair per `storage_bits`).
+- Regression check: fgshare e2048, filter 0, H = 11 equals the `compare` gshare run exactly
+  (cond mispredictions and cycles) on all 13 workloads.
+- **Headline: no win at equal storage.** Mean cond MPKI over the 13 workloads, and geomean
+  IPC relative to gshare:
+
+  | budget (gshare ctrs) | gshare | fgshare | fgshare-nh | IPC fg/g | IPC nh/g |
+  |---|---|---|---|---|---|
+  | 256 | 22.07 | 24.78 | 23.84 | 0.983 | 0.985 |
+  | 1,024 | 21.43 | 21.59 | 25.81 | 0.988 | 0.946 |
+  | 4,096 | 20.90 | 25.51 | 25.73 | 0.947 | 0.942 |
+  | 16,384 | 20.02 | 20.85 | 21.71 | 0.974 | 0.981 |
+- Wins: interp at 256 (5.0 -> 0.2: aliasing relief, the intended effect); correlated at
+  1,024 (100.6 -> 90.1) and 16,384 (93.8 -> 88.6); bfs with nh at 1,024 / 4,096
+  (21.6 -> 19.4, 20.7 -> 19.2).
+- **Loops with long trip counts double their misses** (pattern16/32/64, every budget): a run
+  of >= 7 taken looks biased, the filter takes the branch, misses the exit, and gshare misses
+  again while the filter relearns. Longer runs fix it (conf 4 restores pattern16, conf 5
+  pattern32) but cost storage.
+- Confidence sweep at the 1,024 budget (mean MPKI): c1 24.55, c2 23.46, c3 21.59, c4 21.13,
+  c5 20.95 vs gshare 21.43, but c4 / c5 use 2,314 / 2,570 bits vs 2,058: not a matched win.
+- Filter size does not matter here: 32-256 entries all give 21.59 (few static branches in
+  these kernels; a limitation of microbenchmarks).
+- **Open:**
+  - correlated is erratic across budgets: fgshare 131 / 90 / 131 / 89, nh the opposite pattern.
+    131 = bimodal level, so the XOR branch is not learned at all in those configs. Guess:
+    history folding into the half-size table (H = log2 N, index log2 N - 1) interacting with
+    the branch PCs. Not verified.
+  - nh doubles pattern8 (12.8 -> 25.6), opposite to the unit-test loop trace (12.5 K -> 32).
+    Possibly related to the RTL-vector observation above (period-8 loop + back-edge jump needs
+    16 history bits).
+  - biased at 16,384: fgshare 20.8 vs 16.1; bfs at 16,384: nh 19.0 vs 10.5.

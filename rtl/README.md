@@ -98,9 +98,21 @@ Requires `iverilog` >= 11 and `yosys` >= 0.10 (`sudo apt install iverilog yosys`
   dropped MSB of `shift_in`'s temporary.
 - `tb/rtl_transcript.py` (bit-level Python transcription) also matches the C++ vectors on all
   11 configurations × 4 traces.
-- Yosys 0.71 (YoWASP build): `fg128` synthesizes in both flows. Generic: 520 flip-flops
-  (= the storage budget), 3,449 cells, depth 18. xc7: tables in LUTRAM (2 RAM128X1D +
-  4 RAM64X1D), 25 LUTs, 8 FFs. Full `run_synth.sh` results: pending. Genus: not run.
+- Yosys 0.71 (YoWASP build), `synth/run_synth.sh`, all configurations, both flows (summary
+  copied to `results/rtl_synth.csv`). Generic: flip-flops = storage bits everywhere. xc7: the
+  tables map to LUTRAM (e.g. `fg128`: 2 RAM128X1D + 4 RAM64X1D, 25 LUTs, 8 FFs).
+
+  | config | bits | generic cells | generic depth | xc7 LUT | xc7 LUTRAM | xc7 depth |
+  |---|---|---|---|---|---|---|
+  | g256 | 520 | 3,468 | 17 | 24 | 4 | 28 |
+  | fg128 | 520 | 3,449 | 18 | 25 | 6 | 36 |
+  | g1024 | 2,058 | 13,982 | 20 | 47 | 16 | 32 |
+  | fg512 | 2,058 | 13,831 | 21 | 45 | 16 | 46 |
+  | g4096 | 8,204 | 53,977 | 24 | 128 | 64 | 47 |
+  | fg2048 | 8,204 | 53,563 | 22 | 123 | 64 | 61 |
+
+  At equal storage the filter costs no extra logic (within ~1 %), but lengthens the xc7
+  predict path by 8-14 levels. Depth is a Yosys cell count, not timing. Genus: not run.
 - Scope: the testbench keeps one branch in flight (in-order, like the C++ vectors), so
   overlapping predict/update traffic to the same entry is not exercised.
 
