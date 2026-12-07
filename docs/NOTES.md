@@ -221,3 +221,33 @@ Storage-matched pairs: gshare N counters vs fgshare N/2 counters + N/4 filter en
     Possibly related to the RTL-vector observation above (period-8 loop + back-edge jump needs
     16 history bits).
   - biased at 16,384: fgshare 20.8 vs 16.1; bfs at 16,384: nh 19.0 vs 10.5.
+
+### `hist` experiment (gshare, 2,048 counters, 63 runs, all checksums ok)
+H = 11 equals the `compare` gshare run exactly on all 7 workloads. Conditional MPKI
+(figure: `results/plots/hist_mpki.png`):
+
+| workload | 1 | 2 | 4 | 6 | 8 | 11 | 14 | 18 | 24 |
+|---|---|---|---|---|---|---|---|---|---|
+| correlated | 130.6 | **87.0** | 113.1 | 114.3 | 103.1 | 99.4 | 100.3 | 101.1 | 135.0 |
+| bfs | 19.4 | 19.4 | 27.8 | 21.3 | 21.8 | 21.5 | **12.9** | 13.9 | 18.1 |
+| sort | 38.6 | **38.4** | 39.6 | 41.6 | 40.3 | 39.1 | 39.8 | 59.8 | 66.1 |
+| interp | 0.3 | 0.3 | 0.3 | 5.0 | 5.0 | 0.2 | 0.2 | 0.2 | **0.1** |
+| biased | **16.0** | 16.0 | 26.2 | 17.1 | 16.1 | 16.0 | 16.1 | 16.5 | 26.0 |
+| pattern8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 |
+| pattern16 | 6.3 | 6.3 | 6.3 | 6.3 | 6.3 | 6.3 | 6.3 | 6.3 | 6.3 |
+
+- **History dilution confirmed** (see "gshare port validated"): correlated at H = 2 is 87.0,
+  the TAGE value (87.2) and exactly the 2-bit correlation the XOR branch needs. H = 1 is
+  bimodal (130.6); every bit past 2 makes it worse; H = 24 is worse than bimodal.
+- bfs wants a long history: H = 14 gives 12.9 vs 21.5 at the default 11 (TAGE: 8.9).
+  sort degrades past H = 14.
+- gshare never learns pattern8 / pattern16 at any H up to 24: each loop iteration contains
+  other branches too, so one period spans more history than gshare can use once a long
+  history is XOR-folded into the 11-bit index. TAGE gets both to 0.
+- Isolated spikes at single lengths (biased H = 4: 26.2; bfs H = 4: 27.8; interp H = 6-8: 5.0)
+  with normal neighbours look like index collisions for particular (PC, history)
+  combinations. The erratic correlated results in `filter` may be the same effect rather
+  than a filter mechanism. Not verified.
+- Consequence for `filter`: history length moves MPKI more than filtering does, and every
+  `filter` config used H = log2(gshare budget) (8-14), far from the best H for correlated (2)
+  and bfs (14).
