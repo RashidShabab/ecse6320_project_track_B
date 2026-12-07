@@ -251,3 +251,41 @@ H = 11 equals the `compare` gshare run exactly on all 7 workloads. Conditional M
 - Consequence for `filter`: history length moves MPKI more than filtering does, and every
   `filter` config used H = log2(gshare budget) (8-14), far from the best H for correlated (2)
   and bfs (14).
+
+### `size` experiment (4 predictors × 5 sizes, 260 runs, all checksums ok)
+`entries` = 256, 1024, 4096, 16384, 65536 means something different per predictor, so the
+comparison is by `storage_bits`. Mean conditional MPKI over the 13 workloads:
+
+| storage | bimodal | gshare | bi-mode | tournament |
+|---|---|---|---|---|
+| ~0.1-0.3 KB | 29.42 | 22.07 / 21.43 | - | - |
+| ~1 KB | 29.42 | 20.90 | 20.42 (0.8 KB) | **19.01** (0.8 KB) |
+| ~3-4 KB | 29.42 | 20.02 | 20.47 (3 KB) | **18.82** (3.5 KB) |
+| ~12-16 KB | 29.42 | 19.85 | 19.90 (12 KB) | **18.53** (15 KB) |
+| 48-272 KB | - | - | 19.76-19.84 | **18.02** (272 KB) |
+
+- Size barely matters: the microbenchmarks have few static branches, so there is almost no
+  capacity aliasing. Bimodal is flat from 0.1 to 16 KB; the others gain 1-2 MPKI over a
+  64-256x storage range. Most of the mean is irreducible here (random ~77, correlated
+  ~88-130, sort ~38, biased 16).
+- gshare 256-16384 reproduces the `filter` gshare baseline exactly (22.07 / 21.43 / 20.90 /
+  20.02).
+- Tournament is best at every storage point (1.3-1.9 MPKI below gshare), from its local
+  history: pattern8 0.0 vs 12.8 for gshare and bi-mode at every size; pattern16 0.0 only at
+  the largest size.
+- The only clear capacity effect is bfs: gshare 20.7 -> 10.5 between 1 and 4 KB
+  (tournament and bi-mode at ~12 KB), then slightly worse again at the largest sizes
+  (larger tables warm up more slowly in a short ROI? not verified).
+- gshare at 256 entries: interp 5.0 vs 0.2 (aliasing), which alone pulls its mean IPC to
+  2.30 (2.39 at larger sizes). Otherwise IPC is flat with size (bi-mode 2.398 throughout).
+- Consequence for `filter`: storage-matched filtered gshare at 4 KB (20.85) loses both to
+  the same bits as a bigger gshare (20.02) and to tournament (18.82). With so little
+  capacity pressure these workloads cannot show the aliasing relief a bias filter is meant
+  to give; a limitation for the report.
+
+### `penalty` sweep: O3 time-buffer panic at deep front ends
+All 52 runs with `--extra-frontend-delay` 8 or 16 panicked at tick 0: "TimeBuffer
+out-of-bounds access! Wire index -17 is outside valid range [-5, +5]". O3 `forwardComSize`
+/ `backComSize` default to 5, shorter than decodeToRenameDelay (9, 17). `configs/bp_se.py`
+now sets both to max(5, decodeToRenameDelay); this only sizes the buffers, and delays
+<= 4 keep the default, so the 0/4 and ROB runs are unaffected. Failed runs rerun.

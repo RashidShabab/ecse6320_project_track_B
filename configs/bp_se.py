@@ -120,6 +120,9 @@ cpu.branchPred = BranchPredictor(
 )
 cpu.numROBEntries = opts.rob
 cpu.decodeToRenameDelay = 1 + opts.extra_frontend_delay
+# O3 time buffers must span the longest inter-stage delay (default 5 entries);
+# this only sizes the buffers and does not change timing.
+cpu.forwardComSize = cpu.backComSize = max(5, 1 + opts.extra_frontend_delay)
 
 board = SimpleBoard(
     clk_freq=opts.clk,
