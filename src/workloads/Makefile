@@ -6,7 +6,7 @@
 #
 # Each VARIANT is  <variant>:<source>:<args>  (args use '_' for spaces).
 # `make check` runs every variant natively under QEMU and writes the expected
-# checksums to build/expected.txt; scripts/check_runs.py compares gem5 output to it.
+# checksums to build/expected.txt; analysis/parse_stats.py compares gem5 output to it.
 #
 # CROSS defaults to the Bootlin glibc toolchain already in $HOME.
 

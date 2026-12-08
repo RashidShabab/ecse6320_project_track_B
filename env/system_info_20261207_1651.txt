@@ -1,0 +1,49 @@
+captured: 2026-12-07T16:51:45-05:00
+
+== project
+commit: 6a25be0 (+ uncommitted changes)
+
+== host
+Linux 6.6.87.2-microsoft-standard-WSL2 x86_64 GNU/Linux
+PRETTY_NAME="Ubuntu 26.04.1 LTS"
+WSL2: yes
+
+== cpu
+CPU(s):                               16
+Model name:                           Intel(R) Core(TM) Ultra 7 265H
+Thread(s) per core:                   1
+Core(s) per socket:                   16
+Socket(s):                            1
+L1d cache:                            768 KiB (16 instances)
+L1i cache:                            1 MiB (16 instances)
+L2 cache:                             48 MiB (16 instances)
+L3 cache:                             24 MiB (1 instance)
+
+== memory
+MemTotal:       32569524 kB
+SwapTotal:       8388608 kB
+
+== load
+ 16:51:45 up 3 days, 17:03,  1 user,  load average: 0.69, 0.28, 0.10
+
+== gem5
+dir: /home/user/gem5
+c744fd0 cpu/pred: add FilteredGshareBP
+f12da8d cpu/pred: port GshareBP to the ConditionalPredictor interface
+9d36889 misc: Expand Dependabot checks on develop
+branch: bp-project
+-rwxr-xr-x 1 user user 1136857976 2026-12-06_20:19:02 /home/user/gem5/build/RISCV/gem5.opt
+
+== toolchain
+riscv64-linux-gcc.br_real (toolchains.bootlin.com 2026.08-1) 15.3.0
+qemu-riscv64 version 10.2.1 (Debian 1:10.2.1+ds-1ubuntu3.3)
+gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+g++ (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+Python 3.14.4
+matplotlib 3.10.7+dfsg1
+scons 4.11.1
+
+== rtl tools
+Icarus Verilog version 12.0 (stable) ()
+Verilator 5.032 2025-01-01 rev (Debian 5.032-1)
+Yosys 0.71 (git sha1 b4c586fd3, Release, Clang /workspace/YoWASP/yosys/wasi-sdk-33.0-x86_64-linux/share/cmake/../..//bin/clang++ 22.1.0)

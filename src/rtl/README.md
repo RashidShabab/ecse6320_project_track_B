@@ -1,7 +1,7 @@
 # RTL: filtered gshare predictor
 
 A synthesizable SystemVerilog version of `FilteredGshareBP`
-(`gem5-patches/0002-filtered-gshare`). The same module with `FILTER_ENTRIES = 0` is a
+(`src/gem5/patches/0002-filtered-gshare`). The same module with `FILTER_ENTRIES = 0` is a
 plain gshare, so baseline and proposal come from one RTL source and are compared at equal
 storage. Verified against golden vectors made by the C++ predictor that runs inside gem5;
 synthesized with Yosys (generic gates and Xilinx 7-series) and Cadence Genus.
@@ -72,7 +72,7 @@ Requires `iverilog` >= 11 and `yosys` >= 0.10 (`sudo apt install iverilog yosys`
 
 ## Verification
 1. The C++ model is the gem5 predictor itself, already checked against a separate gshare
-   re-implementation and for squash correctness (`gem5-patches/0002-filtered-gshare/test`).
+   re-implementation and for squash correctness (`src/gem5/patches/0002-filtered-gshare/test`).
 2. `gen_vectors` runs it in order on 4 traces (`mix`: biased branches + XOR-correlated
    triple + loop + jump; `loop`: period-8 loop exit; `alias`: 600 branches with mixed biases;
    `rand`) and records every committed branch's prediction.

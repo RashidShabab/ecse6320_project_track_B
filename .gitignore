@@ -1,4 +1,4 @@
-workloads/build/
+src/workloads/build/
 m5out/
 __pycache__/
 # Raw gem5 output is ~1 MB per run (112 MB so far): kept out of git for now;
@@ -6,4 +6,4 @@ __pycache__/
 results/raw/
 # Course handout, not ours to publish
 ECSE4320_6320_TrackB_Projects.pdf
-rtl/build/
+src/rtl/build/

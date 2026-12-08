@@ -1,7 +1,7 @@
 # Cadence Genus starter script for filtered_gshare (logic synthesis, one configuration).
 # Fill in the library paths for your PDK, then for example:
 #   CFG=fg512 G=512 F=256 H=10 C=3 INH=1 PERIOD=0.5 genus -f cadence/genus.tcl
-# (run from the rtl/ directory of the project). Gshare baseline: same RTL with F=0.
+# (run from the src/rtl/ directory of the project). Gshare baseline: same RTL with F=0.
 # RESET_TABLES=1: tables are flip-flop arrays (no SRAM macro). For a macro-based
 # version, replace the gctr/fdir/fconf arrays with your memory compiler's instances.
 

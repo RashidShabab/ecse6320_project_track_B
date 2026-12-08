@@ -4,7 +4,7 @@
 Uses the FIRST stats dump in each stats.txt: the workloads call m5 reset_stats at the
 start of their kernel and dump_stats at the end, so that dump covers only the kernel.
 
-Usage: scripts/parse_stats.py <experiment>   -> results/<experiment>.csv
+Usage: analysis/parse_stats.py <experiment>   -> results/processed/<experiment>.csv
 """
 import csv
 import re
@@ -147,7 +147,7 @@ def filter_metrics(stats):
 
 def expected_checksums():
     exp = {}
-    f = ROOT / "workloads" / "build" / "expected.txt"
+    f = ROOT / "src" / "workloads" / "build" / "expected.txt"
     if f.exists():
         for line in f.read_text().splitlines():
             name, _, out = line.partition(" ")
@@ -185,7 +185,7 @@ def main():
                      "checksum": ok, **metrics(stats),
                      "storage_bits": storage_bits(predictor_params(run)),
                      **filter_metrics(stats)})
-    out = ROOT / "results" / f"{exp}.csv"
+    out = ROOT / "results" / "processed" / f"{exp}.csv"
     with out.open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()

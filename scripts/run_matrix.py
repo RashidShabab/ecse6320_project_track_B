@@ -19,10 +19,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GEM5 = Path(os.environ.get("GEM5", Path.home() / "gem5" / "build" / "RISCV" / "gem5.opt"))
-WL = ROOT / "workloads" / "build"
+WL = ROOT / "src" / "workloads" / "build"
 
-# Workload variants, built by workloads/Makefile as build/<name>.gem5 with their
-# arguments compiled in (gem5 v26 SE mode corrupts argv; see workloads/bench.h).
+# Workload variants, built by src/workloads/Makefile as build/<name>.gem5 with their
+# arguments compiled in (gem5 v26 SE mode corrupts argv; see src/workloads/bench.h).
 WORKLOADS = ["sorted", "random", "biased", "correlated", "pattern4", "pattern8",
              "pattern16", "pattern32", "pattern64", "interp", "sort", "bfs", "ptrchase"]
 
@@ -83,7 +83,7 @@ def expand(spec):
 
 
 def command(cfg, outdir):
-    cmd = [str(GEM5), "-r", "-e", "-d", str(outdir), str(ROOT / "configs" / "bp_se.py"),
+    cmd = [str(GEM5), "-r", "-e", "-d", str(outdir), str(ROOT / "src" / "gem5" / "bp_se.py"),
            "--bp", cfg["bp"], "--binary", str(WL / f"{cfg['wl']}.gem5")]
     if "entries" in cfg: cmd += ["--entries", str(cfg["entries"])]
     if "hist" in cfg: cmd += ["--hist", str(cfg["hist"])]

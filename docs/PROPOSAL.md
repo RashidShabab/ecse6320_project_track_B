@@ -45,7 +45,7 @@ strongly biased branches stop updating the gshare table?
 - TAGE-SC-L 8 KB and 64 KB as the "what the state of the art reaches" reference.
 - Sorted and periodic inputs act as near-oracle cases (every predictor should reach ~0 MPKI).
 
-## 6. Workloads (in `workloads/`, rv64gc, static)
+## 6. Workloads (in `src/workloads/`, rv64gc, static)
 | Workload | Branch behavior | Role |
 |---|---|---|
 | data_branch sorted / random / biased | trivial / coin-flip / 90 % biased | sanity check; random is the "can't help" case |

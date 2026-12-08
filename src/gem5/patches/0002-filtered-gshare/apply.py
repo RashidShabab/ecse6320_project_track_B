@@ -2,10 +2,10 @@
 """Add FilteredGshareBP to a gem5 tree that already has 0001-gshare-port.patch.
 
 Usage (from the project root, on the gem5 bp-project branch):
-  python3 gem5-patches/0002-filtered-gshare/apply.py ~/gem5
+  python3 src/gem5/patches/0002-filtered-gshare/apply.py ~/gem5
   cd ~/gem5 && scons build/RISCV/gem5.opt -j16
   git add -A src/cpu/pred && git commit -m "cpu/pred: add FilteredGshareBP"
-  git format-patch -1 -o <project>/gem5-patches/   # -> 0001-...; rename to 0002-...
+  git format-patch -1 -o <project>/src/gem5/patches/   # -> 0001-...; rename to 0002-...
 
 It copies filtered_gshare.{hh,cc} into src/cpu/pred/, registers the SimObject
 and source file in src/cpu/pred/SConscript, and appends the Python class to

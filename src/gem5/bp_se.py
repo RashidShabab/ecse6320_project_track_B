@@ -5,8 +5,8 @@ Workloads built with -DGEM5 bracket their kernel with m5 reset_stats/dump_stats,
 so the first stats dump in m5out/stats.txt is the region of interest.
 
 Example:
-  gem5.opt -d results/raw/tage/sort configs/bp_se.py \
-      --bp tage --binary workloads/build/sort.gem5 -- 100000
+  gem5.opt -d results/raw/tage/sort src/gem5/bp_se.py \
+      --bp tage --binary src/workloads/build/sort.gem5 -- 100000
 """
 
 import argparse
@@ -58,10 +58,10 @@ def make_conditional(name: str, entries: int, hist: int = 0, filt: int = -1,
         return BiModeBP(globalPredictorSize=entries * 4, choicePredictorSize=entries * 4)
     if name == "gshare":
         # Ported to ConditionalPredictor on gem5 branch bp-project
-        # (gem5-patches/0001-gshare-port.patch). hist=0 -> log2(entries).
+        # (src/gem5/patches/0001-gshare-port.patch). hist=0 -> log2(entries).
         return GshareBP(global_predictor_size=entries, global_history_bits=hist)
     if name == "fgshare":
-        # gem5-patches/0002-filtered-gshare. `entries` = gshare table counters,
+        # src/gem5/patches/0002-filtered-gshare. `entries` = gshare table counters,
         # `filt` = filter entries of (1 + conf) bits; default entries/2, which with
         # conf=3 gives exactly the storage of a plain gshare with 2*entries counters.
         # hist=0 -> log2(2*entries), the history of that storage-matched gshare.

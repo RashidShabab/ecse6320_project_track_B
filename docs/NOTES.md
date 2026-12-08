@@ -20,9 +20,9 @@ report's methodology, limitations, and AI-use sections.
 - Root cause not isolated (time-boxed). Something overwrites the top of the initial
   stack page between load and `main`.
 - **Workaround:** gem5 builds take their arguments from a compile-time string
-  (`-DBENCH_ARGS`), one binary per variant (`workloads/Makefile`).
+  (`-DBENCH_ARGS`), one binary per variant (`src/workloads/Makefile`).
 - **Safeguard:** `make check` records each variant's QEMU output, and
-  `scripts/parse_stats.py` marks every gem5 run whose checksum differs. Any other
+  `analysis/parse_stats.py` marks every gem5 run whose checksum differs. Any other
   memory corruption would show up the same way.
 
 ### First m5op macro was wrong
@@ -120,7 +120,7 @@ history.
   always counts 2-bit counters, and the bimodal compare runs were redone.
 
 ### gshare port validated (2,048 counters, 11-bit history)
-- Patch: `gem5-patches/0001-gshare-port.patch` (gem5 branch `bp-project`).
+- Patch: `src/gem5/patches/0001-gshare-port.patch` (gem5 branch `bp-project`).
 - Behaves as an 11-bit global-history predictor should: random 77.4 (no help),
   pattern P=4 perfect (3P = 12 ≈ 11 bits), P ≥ 8 one miss per period, sorted ≈ 0.
 - **correlated: 99.4 MPKI**, only partway between bimodal (130.6) and TAGE (87.2).
@@ -139,7 +139,7 @@ history.
 
 ## 2026-12-06
 
-### FilteredGshareBP (gem5-patches/0002-filtered-gshare)
+### FilteredGshareBP (src/gem5/patches/0002-filtered-gshare)
 - Design: per-PC filter entry = last outcome + 3-bit run-length counter (resets on a
   direction change). Saturated (7 repeats) -> the filter predicts, and gshare is trained
   only if the filter was wrong. Option `filtered_in_history=False` also keeps filtered
@@ -167,7 +167,7 @@ matched: bimodal 4 Kbit, gshare 4.1 Kbit, bi-mode 49 Kbit, tournament 59 Kbit, M
 TAGE-SC-L 64/512 Kbit (TAGE and L-TAGE have no stated budget in gem5). So `compare`
 shows mechanisms, not cost-efficiency; the `size` and `filter` sweeps are storage-matched.
 
-### RTL (rtl/)
+### RTL (src/rtl/)
 - `filtered_gshare.sv`: one module for both predictors (FILTER_ENTRIES = 0 is gshare).
   Single-cycle combinational predict; fix (misprediction repair) and update (commit) ports;
   `pred_meta` plays the role of gem5's BPHistory.
@@ -224,7 +224,7 @@ Storage-matched pairs: gshare N counters vs fgshare N/2 counters + N/4 filter en
 
 ### `hist` experiment (gshare, 2,048 counters, 63 runs, all checksums ok)
 H = 11 equals the `compare` gshare run exactly on all 7 workloads. Conditional MPKI
-(figure: `results/plots/hist_mpki.png`):
+(figure: `figures/hist_mpki.png`):
 
 | workload | 1 | 2 | 4 | 6 | 8 | 11 | 14 | 18 | 24 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -286,6 +286,6 @@ comparison is by `storage_bits`. Mean conditional MPKI over the 13 workloads:
 ### `penalty` sweep: O3 time-buffer panic at deep front ends
 All 52 runs with `--extra-frontend-delay` 8 or 16 panicked at tick 0: "TimeBuffer
 out-of-bounds access! Wire index -17 is outside valid range [-5, +5]". O3 `forwardComSize`
-/ `backComSize` default to 5, shorter than decodeToRenameDelay (9, 17). `configs/bp_se.py`
+/ `backComSize` default to 5, shorter than decodeToRenameDelay (9, 17). `src/gem5/bp_se.py`
 now sets both to max(5, decodeToRenameDelay); this only sizes the buffers, and delays
 <= 4 keep the default, so the 0/4 and ROB runs are unaffected. Failed runs rerun.

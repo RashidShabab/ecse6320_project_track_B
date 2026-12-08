@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 B=build; mkdir -p "$B/vectors" "$B/sim"
-P=../gem5-patches/0002-filtered-gshare
+P=../gem5/patches/0002-filtered-gshare
 N=${N:-20000}
 g++ -std=c++17 -O2 -I"$P/test/stub" -I"$P/src" tb/gen_vectors.cc \
     "$P/src/cpu/pred/filtered_gshare.cc" -o "$B/gen_vectors"
