@@ -51,8 +51,9 @@ make rtl-sim rtl-synth
 ```
 
 The five sweeps are 908 gem5 runs, about 3 hours with 14 runs in parallel. Run long sweeps inside
-`tmux`. Raw gem5 output (~1 MB per run, 785 MB in all) is not in git; `parse` and `plots` need it
-only to rebuild `results/processed/`, which is committed.
+`tmux`. Raw gem5 output (~1 MB per run, 785 MB in all) is in git only as
+`results/raw_20261210.tar.xz`; `parse` and `plots` need it unpacked only to rebuild
+`results/processed/`, which is committed.
 
 ## Headline results
 
@@ -211,4 +212,5 @@ Each plot script also prints the numbers behind its figure. Run them from `analy
   emits. Not used in any result above.
 - **SE mode, one core, no OS effects**; region of interest is the kernel only.
 - **Cadence Genus not run** (scripts included; library paths needed).
-- **Raw gem5 output not in git** (785 MB); to be archived as `results/raw.tar.xz` _(TODO: attach to a GitHub release)_.
+- **Raw output is in git only compressed:** `results/raw_20261210.tar.xz` (12 MB; all gem5 runs, 785 MB unpacked, and
+  the console output of every CVA6 run). Unpack with `tar -xJf results/raw_20261210.tar.xz -C results`.

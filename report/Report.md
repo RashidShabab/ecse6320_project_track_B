@@ -781,8 +781,8 @@ python3 scripts/run_cva6.py -j10 && python3 analysis/parse_cva6.py && python3 an
 ```
 
 Every experiment's per-run results are in `results/processed/<experiment>.csv` (one row per run, with the checksum
-check and storage bits), the sweep logs in `results/logs/`, and the figures in `figures/`. Raw gem5 output (785 MB) is
-archived separately; for CVA6 only each run's console output is kept (the testbench's instruction traces, 141 GB,
+check and storage bits), the sweep logs in `results/logs/`, and the figures in `figures/`. Raw gem5 output (785 MB) is in
+the repository as `results/raw_20261210.tar.xz` (12 MB); for CVA6 only each run's console output is kept (the testbench's instruction traces, 141 GB,
 were deleted). The full layout is in the README. Figure 13 shows every experiment in the order it was run, including
 the runs that were superseded and why.
 

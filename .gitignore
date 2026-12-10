@@ -1,8 +1,8 @@
 src/workloads/build/
 m5out/
 __pycache__/
-# Raw gem5 output is ~1 MB per run (112 MB so far): kept out of git for now;
-# to be archived compressed before submission.
+# Raw run output (gem5 ~1 MB per run): out of git, but committed compressed as
+# results/raw_20261210.tar.xz (unpack with: tar -xJf results/raw_20261210.tar.xz -C results).
 results/raw/
 # Course handout, not ours to publish
 ECSE4320_6320_TrackB_Projects.pdf
