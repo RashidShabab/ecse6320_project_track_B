@@ -35,6 +35,9 @@ echo "$CFGS" | while read -r name glog flog fen hist inh; do
     want "$name" "$@" || continue
     export CFG=$name NPRED=2 G_LOG=$glog F_LOG=$flog FEN=$fen HIST=$hist CONF=3 INH=$inh
     mkdir -p build/$name
+    # Genus/Innovus don't overwrite an existing log (they write genus.log1, ...), and the
+    # PD-DONE checks below read genus.log/innovus.log: remove old logs first.
+    rm -f build/$name/genus.log* build/$name/genus.cmd* build/$name/innovus.log* build/$name/innovus.cmd*
     echo "== $name: G_LOG=$glog F_LOG=$flog FEN=$fen HIST=$hist INH=$inh period=${PERIOD_PS}ps"
     genus -batch -no_gui -files genus.tcl -log build/$name/genus > /dev/null 2>&1
     grep -q "PD-DONE genus" build/$name/genus.log || { echo "   genus FAILED: build/$name/genus.log"; grep -E "PD-ERROR|Error" build/$name/genus.log | head -5; continue; }

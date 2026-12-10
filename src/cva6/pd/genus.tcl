@@ -18,6 +18,8 @@ elaborate fgshare_fixed -parameters [list \
     [list NPRED [env_or NPRED 2]] [list G_LOG [env_or G_LOG 10]] [list F_LOG [env_or F_LOG 0]] \
     [list FEN [env_or FEN 0]] [list HIST [env_or HIST 10]] [list CONF [env_or CONF 3]] \
     [list INH [env_or INH 1]]]
+# Genus names the elaborated top fgshare_fixed_NPRED2_G_LOG10_...; innovus.tcl and collect.py expect fgshare_fixed
+rename_obj [get_db designs] fgshare_fixed
 check_design -unresolved
 read_sdc constraints.sdc
 

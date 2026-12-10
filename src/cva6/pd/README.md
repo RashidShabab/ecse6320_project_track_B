@@ -10,9 +10,9 @@ Two flows:
   ASAP7 RVT cells with Yosys and ABC, and `sta.py` times the mapped netlists with the .lib delay
   tables.
 - **Cadence Genus + Innovus (`run_pd.sh`).** Synthesis, place and route and GDS for the same
-  configurations. It was dry-run tested with stub tools and a mock ASAP7 folder but not run
-  with the Cadence tools in this project, so it has no results here; command spellings can
-  differ between tool versions, and the report formats affect `collect.py`.
+  configurations. First run with Genus 25.13 and Innovus 25.13 (status below); it was
+  written against stub tools first, and the fixes the real tools needed are listed under
+  "Things to know".
 
 ## Setup on the server (once, csh)
 
@@ -29,6 +29,14 @@ Quantus tech file and cell GDS. The base PDK (`asap7_pdk_r1p7`) is only needed f
 DRC/LVS decks, which this flow doesn't run. The current release ships the .lib files only as
 `.7z` archives: unpack the ones for your corner first, for example
 `cd $ASAP7_ROOT/LIB/NLDM && foreach f (*_RVT_TT_*.lib.7z) ; 7za x $f ; end`.
+Without `7za`, use py7zr: `python3 -m pip install --user py7zr`, then
+`python3 -m py7zr x <file> .` for each archive. On Python 3.6, upgrade pip first
+(`python3 -m pip install --user --upgrade "pip<22"`). The RVT TT set is 7 libraries (ADDED,
+AO, INVBUF, OA, SEQ, SIMPLE, TBUF); the glob picks up all of them. The 4x physical set used
+is `LEF/scaled/*_R_4x_*.lef`, `techlef_misc/asap7_tech_4x_*.lef` and
+`qrc/qrcTechFile_typ03_scaled4xV06`. Check that a Cadence license server answers
+(`lmstat`, or `CDS_LIC_FILE`) before the first run: an old license setting fails only at
+tool start.
 
 ## Run
 
@@ -40,7 +48,8 @@ cd <repo>/src/cva6/pd
 setenv PERIOD_PS 400 ; ./run_pd.sh   # another clock target (default 500 ps = 2 GHz)
 ```
 
-`run_pd.sh` is a bash script; run it from csh as shown. Other settings:
+`run_pd.sh` is a bash script; run it from csh as shown (or `bash run_pd.sh ...`). Genus
+takes about 7 minutes for g1024. Run the full flow inside `tmux` or `screen`. Other settings:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -146,7 +155,26 @@ STA_TRACE=1 python3 sta.py build/yosys/bp_g1024/netlist.json $ASAP7_ROOT/LIB/NLD
 - **Check:** in the converted BHT exactly the PC index bits drive logic (6 bits of `vpc`, 7 of
   the update PC); the queued designs use all 64 PC bits (the compare) and none of the target.
 
+## Cadence status (Genus 25.13, ASAP7 RVT TT, 500 ps)
+
+| Config | Flip-flops | Cells | Cell area (µm²) | Slack at 500 ps |
+|---|---|---|---|---|
+| g1024 | 2,058 (= Yosys) | 9,689 | 1,200.0 (Yosys 1,375.3: −13 %) | 0 ps (met) |
+
+Genus reports slack 0 when it meets the target: that is not Fmax, which needs a
+`PERIOD_PS` sweep (e.g. 400 / 350 / 300). Its worst path is an I/O path,
+`pred_valid[0]` → `pred_meta[45]`. Place and route and the other 8 configurations are in
+progress.
+
 ## Things to know
+
+- **Fixes the real tools needed** (first run, Genus/Innovus 25.13): Genus names the
+  elaborated top `fgshare_fixed_NPRED2_G_LOG10_...`, so `genus.tcl` renames it to
+  `fgshare_fixed` (which `innovus.tcl` and `collect.py` expect); the tools don't overwrite an
+  existing log (they write `genus.log1`, ...), so `run_pd.sh` removes old logs before each
+  run; `collect.py` reads Genus 25.1's `report_area` row (suffixed name plus a Module
+  column). Still unchecked against real output: the Innovus regexes in `collect.py`
+  (summary, power, DRC) and the 16x area scaling.
 
 - **Constraints** (`constraints.sdc`): the predict path is combinational, as in CVA6's
   fetch stage. The I/O delays leave it 60 % of the cycle. Training and history updates are

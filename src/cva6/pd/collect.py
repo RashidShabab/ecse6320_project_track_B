@@ -26,8 +26,9 @@ def num(pat, t, flags=re.M):
 
 def genus(d):
     area = text(d / "area.rpt")
-    # report_area: the design row is the first data row: "fgshare_fixed  <cells>  <cell area>  <net area>  <total>"
-    m = re.search(r"^\s*fgshare_fixed\s+(\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)", area, re.M)
+    # report_area: the design row is the first data row: "fgshare_fixed  <cells>  <cell area>  <net area>  <total>";
+    # Genus 25.1 prints the parameter-suffixed name and a Module column ("fgshare_fixed_NPRED2_...  NA  <cells> ...")
+    m = re.search(r"^\s*fgshare_fixed\S*\s+(?:\S+\s+)?(\d+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)", area, re.M)
     cells, cell_area = (int(m.group(1)), float(m.group(2))) if m else (None, None)
     tim = text(d / "timing.rpt")
     slack = num(r"Slack\s*:?=?\s*(-?[\d.]+)", tim)
