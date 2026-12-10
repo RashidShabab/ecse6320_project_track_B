@@ -5,7 +5,9 @@ branch prediction and speculation). It asks whether, **at a fixed predictor stor
 to spend part of the budget on a small per-PC *bias filter*, so that strongly biased branches stop
 training (and aliasing in) the gshare pattern table. It uses gem5 v26 (RISC-V, O3 core, SE mode), a
 gshare port and a new `FilteredGshareBP` predictor, 13 RISC-V microbenchmark variants with a predicted
-outcome for each, and an RTL version of the predictor checked against the gem5 model.
+outcome for each, and an RTL version of the predictor checked against the gem5 model. The RTL
+predictor was then built into the frontend of the CVA6 RISC-V core and run on its cycle-accurate
+Verilator model (120 runs), and synthesized onto the ASAP7 7 nm standard cells.
 Full environment: `env/`.
 
 ## Report
@@ -18,7 +20,7 @@ Full environment: `env/`.
 
 ## AI use
 
-- [AI-use note](docs/AI_USE.md)
+- [AI-use note](report/Report.md#19-ai-use-note) (report §19; summary in [docs/AI_USE.md](docs/AI_USE.md))
 
 ## How to reproduce
 
@@ -48,6 +50,15 @@ make report                                     # -> report/Report.tex, Report.p
 
 # 5. RTL (optional): Icarus Verilog 12, Yosys >= 0.10
 make rtl-sim rtl-synth
+
+# 6. CVA6 (optional): CVA6 at ba7dec142 + src/cva6/patches/0001-fgshare-bp.patch,
+#    Verilator model built with `make verilate defines=FGSHARE_BP`; see src/cva6/README.md
+make -C src/cva6/sw                             # bare-metal workloads (riscv-none-elf-gcc)
+python3 scripts/run_cva6.py -j10                # 120 runs, ~2.3 GB of memory each
+python3 analysis/parse_cva6.py && python3 analysis/plot_cva6.py
+
+# 7. ASAP7 synthesis (optional): ASAP7_ROOT = asap7sc7p5t_28 with LIB/NLDM/*.lib unpacked
+cd src/cva6/pd && ./yosys_asap7.sh && python3 yosys_summary.py
 ```
 
 The five sweeps are 908 gem5 runs, about 3 hours with 14 runs in parallel. Run long sweeps inside
@@ -68,13 +79,18 @@ The five sweeps are 908 gem5 runs, about 3 hours with 14 runs in parallel. Run l
 | Misprediction penalty | Each extra front-end stage costs **1.00 cycle per misprediction** (0.97–1.01 on every branch-bound workload); TAGE-SC-L's IPC lead over bimodal grows from 21 % to 43 % at +16 cycles | +0/4/8/16 cycles, ROB 64–512 |
 | ROB size | No interaction with prediction: TAGE-SC-L / bimodal IPC ratio 1.21 at every ROB size; 128 entries already enough | — |
 | RTL | 48 / 48 vector runs match the gem5 C++ model (44 / 44 with wrong-path injection); 10 / 10 injected bugs caught; at equal storage within ~1 % of gshare in cells and LUTs, but 8–14 logic levels deeper on xc7 | Icarus 12, Yosys 0.71 |
+| Inside CVA6 | **Same result as gem5.** Mean MPKI fgshare 26.1 / 22.5 / 28.4 vs gshare 21.7 / 21.6 / 21.4; IPC 1.5–2.9 % lower; stock BHT 31.5. gem5 and CVA6 agree at r = 0.986 (log MPKI); 0 desyncs, all checksums ok | CVA6 RTL (Verilator), 256 / 1K / 4K counters, 12 workloads |
+| Two predict ports | Chaining slot 1's history through slot 0 nearly doubles the logic depth (19 → 37); assuming slot 0 not taken restores 22 with identical predictions | Yosys, equivalence test |
+| ASAP7 7 nm | Filter: −0.3 to +4.8 % area, worst path within 6 % of gshare (1.70 / 1.43 / 1.19 vs 1.71 / 1.35 / 1.16 GHz, no wires); nh 29–33 % slower; flip-flops = storage bits | Yosys + ABC, RVT TT, `sta.py` |
 
 Main findings: on these kernels the filter loses to simply spending the same bits on a larger
 gshare table, and both lose to a tournament predictor. The microbenchmarks have few static
 branches, so there is almost no capacity aliasing for the filter to relieve (bimodal does not
 change from 0.1 to 16 KB); the one aliasing case (`interp` at 256 counters) is fixed by the filter
 as intended. History length moves MPKI more than filtering does, and a deeper front end makes
-every extra misprediction cost more, so the filter's losses grow on deeper pipelines.
+every extra misprediction cost more, so the filter's losses grow on deeper pipelines. Inside the CVA6 core
+the filter loses for the same reasons, and in 7 nm cells it is nearly free in area and clock speed,
+while keeping filtered branches out of the history costs about 30 % in clock speed.
 
 ## Test system
 
@@ -86,6 +102,8 @@ every extra misprediction cost more, so the filter's losses grow on deeper pipel
 | Simulated memory | 32 KiB L1I, 32 KiB L1D, 512 KiB private L2, dual-channel DDR4-2400, 2 GiB |
 | Workload toolchain | Bootlin `riscv64-lp64d--glibc--stable-2026.08-1` (GCC 15.3), `-O2 -march=rv64gc -static`; QEMU 10.2.1 for checksums |
 | Host tools | GCC 15.2, Python 3.14, matplotlib 3.10, SCons 4.11, Icarus Verilog 12.0, Verilator 5.032, Yosys 0.71 (YoWASP) |
+| CVA6 | CVA6 `cv64a6_imafdc_sv39` at commit ba7dec142 + `src/cva6/patches/0001-fgshare-bp.patch`, Verilator 5.008, `riscv-none-elf-gcc` 13.1 with newlib |
+| Cell library | ASAP7 `asap7sc7p5t_28`, RVT, typical corner (NLDM) |
 
 ## Repository layout
 
@@ -98,11 +116,13 @@ every extra misprediction cost more, so the filter's losses grow on deeper pipel
 | `src/gem5/patches/0002-filtered-gshare.patch` | `FilteredGshareBP` (applies on top of 0001) |
 | `src/gem5/patches/0002-filtered-gshare/` | Its sources, `apply.py` (alternative to `git am`), standalone unit tests |
 | `src/rtl/` | SystemVerilog filtered gshare (and gshare baseline), testbench, Yosys and Cadence flows; see `src/rtl/README.md` |
+| `src/cva6/` | Two-port predictor for CVA6, CVA6 glue and patch, checks, bare-metal workloads, ASAP7 flows (`pd/`); see `src/cva6/README.md` |
+| `scripts/run_cva6.py` | Runs the CVA6 matrix on the Verilator model; skips finished runs |
 | `scripts/run_matrix.py` | Runs an experiment matrix in parallel; skips finished runs |
 | `scripts/env_capture.sh` | Host, gem5 commit, toolchain and tool versions |
 | `scripts/build_report.py` | `report/Report.md` → `Report.tex` and `Report.pdf` (figures copied to `report/report_figures/`) |
-| `results/raw/<exp>/<run>/` | gem5 output per run: `stats.txt`, `config.ini`, `simout.txt`, `simerr.txt` (not in git) |
-| `results/processed/<exp>.csv` | One row per run: ROI metrics, checksum check, storage bits; `rtl_synth.csv` |
+| `results/raw_20261210.tar.xz` | All raw output, compressed (12 MB): gem5 `stats.txt`, `config.ini`, `simout.txt`, `simerr.txt` per run, and the console output of every CVA6 run |
+| `results/processed/<exp>.csv` | One row per run: ROI metrics, checksum check, storage bits; `rtl_synth.csv`, `cva6.csv`, `asap7_yosys.csv` |
 | `results/logs/` | Sweep logs (`ok` / `FAIL` per run) |
 | `analysis/` | Parser and plotting scripts (below) |
 | `figures/` | All plots |
@@ -122,6 +142,8 @@ every gem5 run's printed checksum is compared with QEMU (`checksum` column). All
 | `hist` | 63 | gshare MPKI vs history length 1–24 bits, 2,048 counters | Long history dilutes short correlations | Supported: `correlated` best at 2 bits (87.0), worse than bimodal at 24 |
 | `size` | 260 | 4 predictors × 256–64 K entries (0.1–272 KB) | Diminishing returns as the table grows | Supported, but returns vanish almost at once (few static branches); tournament best at every storage |
 | `penalty` | 208 | bimodal vs TAGE-SC-L: +0/4/8/16 front-end cycles; ROB 64/128/256/512 | Mispredictions cost more on deeper pipelines and larger windows | Depth: supported, 1.00 cycle per misprediction per stage. ROB: not supported, no interaction with prediction |
+| `cva6` | 120 | CVA6 BHT and gshare / fgshare / nh at 256, 1K, 4K counters × 12 workloads, on the CVA6 RTL | The gem5 ranking holds in a real in-order core | Supported: same ranking and mechanisms, r = 0.986 with gem5; 5–6 cycles per misprediction |
+| ASAP7 | 9 | The two-port predictor block, same 9 predictor configurations | At equal storage the filter costs little area but lengthens the predict path | Area supported (−0.3 to +4.8 %); clock not hurt for fgshare; nh 29–33 % slower |
 
 ## Workloads
 
@@ -136,7 +158,9 @@ every gem5 run's printed checksum is compared with QEMU (`checksum` column). All
 | `ptrchase` | `ptrchase.c` | Linked-list walk larger than L2 | Control: memory-bound, predictable branches |
 
 Arguments are compiled into each gem5 binary (`-DBENCH_ARGS`), because gem5 v26 SE mode corrupts
-`argv` for static RISC-V glibc binaries.
+`argv` for static RISC-V glibc binaries. The CVA6 matrix uses the 12 variants without `ptrchase`, and
+its `sorted` build prepares the input with a counting sort instead of `qsort` (same array; `qsort`
+alone took hours on the RTL model).
 
 ## FilteredGshareBP
 
@@ -176,6 +200,10 @@ workloads).
 | `plot_size.py` | `size_summary.png`, `size_mpki.png` | Predictors vs storage: mean and per workload |
 | `plot_penalty.py` | `penalty_depth.png`, `penalty_rob.png` | IPC vs extra front-end cycles and ROB size |
 | `plot_diagram.py` | `fgshare_datapath.png` | FilteredGshareBP datapath (report Figure 1) |
+| `parse_cva6.py` | — | CVA6 console output → `results/processed/cva6.csv`; checksum and desync check |
+| `plot_cva6.py` | `cva6_summary.png`, `cva6_delta.png`, `cva6_vs_gem5.png` | CVA6 MPKI and IPC vs storage, per-workload change, CVA6 vs gem5 |
+| `plot_timeline.py` | `experiment_timeline.png` / `.drawio` | Every experiment in the order it was run |
+| — | `filtered_gshare_module.drawio` | Editable block diagram of the RTL module and its pins |
 
 Each plot script also prints the numbers behind its figure. Run them from `analysis/` or with `make plots`.
 
@@ -211,6 +239,10 @@ Each plot script also prints the numbers behind its figure. Run them from `analy
 - **`squash_cycles` is 0 in every run**: the parser reads a stat name that gem5 v26 no longer
   emits. Not used in any result above.
 - **SE mode, one core, no OS effects**; region of interest is the kernel only.
-- **Cadence Genus not run** (scripts included; library paths needed).
+- **Standard-cell numbers are without wires.** The ASAP7 results come from Yosys/ABC and a simple
+  timing script; a Cadence Genus/Innovus flow is included (`src/cva6/pd/run_pd.sh`) but was not run,
+  so there is no layout or power.
+- **CVA6:** bare-metal kernels on one in-order configuration; the predictor replaces only the BHT's
+  direction prediction.
 - **Raw output is in git only compressed:** `results/raw_20261210.tar.xz` (12 MB; all gem5 runs, 785 MB unpacked, and
   the console output of every CVA6 run). Unpack with `tar -xJf results/raw_20261210.tar.xz -C results`.

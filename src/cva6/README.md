@@ -121,15 +121,18 @@ two-wide fetch.
 cd <cva6> && git apply <repo>/src/cva6/patches/0001-fgshare-bp.patch
 make verilate defines=FGSHARE_BP -j$(nproc)     # -> work-ver/Variane_testharness (~1 min)
 cd <repo>
-make -C src/cva6/sw                             # -> src/cva6/sw/build/*.elf (riscv-none-elf-gcc)
-CVA6_BP=<cva6> python3 scripts/run_cva6.py -j14 # 120 runs, resumable
+export CROSS=<toolchain>/bin/riscv-none-elf-     # bare-metal GCC + newlib (GCC 13.1 used here)
+make -C src/cva6/sw                             # -> src/cva6/sw/build/*.elf
+CVA6_BP=<cva6> python3 scripts/run_cva6.py -j10 # 120 runs, resumable, ~2.3 GB each
 python3 analysis/parse_cva6.py && cd analysis && python3 plot_cva6.py
 src/cva6/rtl/run_core_check.sh                  # 88 checks vs gem5 vectors (Icarus)
 ```
 
 On this machine CVA6 also needed its link order changed for the locally built Spike
 (`-L$(SPIKE_INSTALL_DIR)/lib` before `-L$(RISCV)/lib`, plus `-ldisasm` and `fesvr_dpi.cc`);
-that is environment setup, not part of the patch.
+that is environment setup, not part of the patch. The runner preloads a 7-line helper
+(`tools/noatexit.c`, built on first use) that skips C++ static destructors, which avoids a
+double free in CVA6's `libfesvr` when the simulator exits.
 
 ## Results
 
@@ -168,4 +171,4 @@ log `results/logs/cva6_run.log`). Conditional MPKI:
 
 Figures: `figures/cva6_summary.png`, `figures/cva6_delta.png`, `figures/cva6_vs_gem5.png`
 (`python3 analysis/plot_cva6.py`, which also prints these tables).
-Physical design of the predictor block on ASAP7: see `pd/README.md` (not yet run).
+Standard-cell synthesis of the predictor block on ASAP7 (area, timing): see `pd/README.md`.

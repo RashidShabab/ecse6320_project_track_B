@@ -106,7 +106,7 @@ These were the main findings:
 | Problem definition and design clarity (40) | Question, scope, assumptions, baseline, approach | §4, §5 | One question; storage-matching rule with exact bit counts; baselines (bimodal, gshare, tournament, bi-mode) and upper reference (TAGE-SC-L 64KB); design of the filter and of the out-of-history variant; pre-experiment hypotheses (§5.6) |
 | Implementation / model / RTL rigor (45) | Credible model with correctness checks | §5.2, §5.5, §6, §12, §13 | gshare port validated against theory; `filter_size=0` equals gshare in unit tests and on all 13 gem5 workloads; unit tests with injected wrong-path branches under ASan/UBSan; checksums vs QEMU on all 908 runs; two flawed workloads found and fixed; RTL matched against the gem5 C++ model (48/48, plus 44/44 with wrong-path injection), 10/10 injected bugs caught, Yosys synthesis; integrated into the CVA6 core (88/88 golden vectors, equivalence test of the two-port design, 0 desyncs and QEMU checksums on all 120 runs); ASAP7 7 nm synthesis of all 9 two-port configurations with library-based timing (flip-flops = storage bits in each). Gap: Cadence Genus/Innovus flow written but not run, so no wires or power |
 | Quantitative analysis and insight (45) | Metrics, sensitivity, interpretation | §6–§11 | MPKI, accuracy, IPC, storage bits, filter internals, wrong-path lookups; sweeps of budget, filter size, confidence bits, history length, table size, depth, ROB; a mechanism for every loss; branch-vs-memory separation (r = 0.99 between Δcycles and Δmispredictions, L2 misses unchanged) |
-| Reproducibility and AI use (20) | GitHub, scripts, data, README, AI note | §17, §19 | One `make` target per step; resumable experiment runner; per-run CSVs and figures in the repository; environment snapshot; AI-use note with errors found |
+| Reproducibility and AI use (20) | GitHub, scripts, data, README, AI note | §17, §19 | One `make` target per step; resumable experiment runners; per-run CSVs, figures and the compressed raw output in the repository; environment snapshot; AI-use note with the division of work and the AI errors found |
 | Presentation and report quality (30) | Figures, narrative, limitations, lessons | All, §14–§16, §18 | 11 figures, a datapath diagram and an experiment timeline (all plots in `figures/`); hypothesis and outcome per experiment; open anomalies; limitations; next steps; lessons learned |
 
 ## 3. Related work and the gap
@@ -847,27 +847,25 @@ Lessons:
 
 ## 19. AI-use note
 
-_Draft from what is recorded in the repository and the session history. Parts marked **TODO** need the author's
-input before submission._
+I used Claude (Anthropic) through Claude Code as a coding, analysis and writing assistant inside the project folder.
+I set the question and scope and made each decision listed below; Claude wrote most of the code and text, ran the
+tools, and reported results back for those decisions.
 
-I used Claude (Anthropic) as a coding and writing assistant inside the project folder, through Claude Code.
+### 19.1 Division of work
 
-### 18.1 Division of work
-
-| Stage | What the AI did | What I did |
+| Stage | What the AI did | What I decided or did |
 |---|---|---|
-| Proposal and design | _TODO_ | _TODO: chose the topic and question; …_ |
-| gshare port (0001) | Co-wrote the port (the commit carries a co-author trailer) | _TODO: which parts you wrote, reviewed or changed_ |
-| FilteredGshareBP (0002) | Wrote the C++ predictor, SimObject, `apply.py` and unit tests from the proposal's design | _TODO_ |
-| Workloads and config | _TODO_ | _TODO_ |
-| Experiments | Wrote `run_matrix.py` experiments and the parser columns; started the sweeps and checked checksums | _TODO_ |
-| RTL | Wrote the SystemVerilog predictor, testbench, vector generator, Python transcription, Yosys and Cadence scripts; installed Yosys from pip; ran simulation, mutation tests, lint and synthesis | _TODO_ |
-| Analysis and figures | Wrote the plotting scripts, computed the tables and regressions in this report, proposed interpretations | _TODO_ |
-| CVA6 integration | Wrote the two-port predictor, CVA6 frontend/perf-counter changes, branch queue, bare-metal runtime, sweep runner, parser and plots; found and fixed the two-port depth problem; ran the 120-run sweep | _TODO_ |
-| Physical design | Wrote the ASAP7 Genus/Innovus scripts (dry-run tested with stub tools), the Yosys ASAP7 script and the timing script `sta.py`; ran the 9 syntheses | _TODO: ran the Cadence flow on the ECSE server?_ |
-| Writing | Drafted this report, the README and the lab notes | _TODO: reviewed and edited_ |
+| Proposal and design | Drafted the proposal (gshare port plus a storage-matched filtered gshare) | Chose Topic 4, RISC-V and a solo project; approved the proposal |
+| gshare port (0001) | Wrote the port to the gem5 v26 interface and its validation against theory | Approved the port as step 1 of the modification |
+| FilteredGshareBP (0002) | Wrote the C++ predictor, SimObject, `apply.py` and unit tests from the proposal's design | Approved the design and the storage-matching rule |
+| Workloads and config | Wrote the 7 kernels with a predicted outcome for each, the gem5 config script and the QEMU checksum check | — |
+| Experiments | Wrote `run_matrix.py`, ran the sweeps and checked every checksum | Agreed the order of the experiments |
+| RTL | Wrote the SystemVerilog predictor, testbench, vector generator, Python transcription and synthesis scripts; ran simulation, mutation tests, lint and synthesis | Asked for the RTL path and for an editable block diagram of the module |
+| CVA6 integration | Wrote the two-port predictor, the CVA6 changes, branch queue, bare-metal runtime, sweep runner, parser and plots; found and fixed the two-port depth problem | Asked for the CVA6 integration; reduced the matrix (dropped the 16 K budget and `ptrchase`); chose 10 parallel runs; approved the counting-sort setup for `sorted` |
+| Physical design | Wrote the Cadence flow (not run) and the Yosys ASAP7 flow with its timing script; ran the 9 syntheses | Chose ASAP7 as the cell library and the predictor block (not all of CVA6) as the scope |
+| Analysis and writing | Wrote the plotting scripts, computed the tables and regressions, proposed interpretations, drafted this report and the README | Asked for the experiment timeline and the LaTeX results section |
 
-### 18.2 AI errors found during the project
+### 19.2 AI errors found during the project
 
 | # | What the AI got wrong | How it was caught | Outcome |
 |---|---|---|---|
@@ -879,21 +877,23 @@ I used Claude (Anthropic) as a coding and writing assistant inside the project f
 | 6 | Committed lines that another concurrent session had added to the README | Review of the commit | Commit amended |
 | 7 | The CVA6 runner counted runs killed by the system as finished (the testbench prints SUCCESS on SIGTERM), so 53 runs looked complete when 28 were | The results parser found runs without a checksum | Stricter completion check; the 25 runs rerun |
 | 8 | Started the CVA6 sweep with 15 parallel simulations, which ran out of memory (2.3 GB each) | The sweep was stopped by the memory limit | Restarted with 10 in parallel |
-| _TODO_ | _Earlier errors (e.g. the first m5op macro, the size-unit bug, the two flawed workloads): who made them, and who caught them?_ | | |
+| 9 | The first ASAP7 mapping used the largest flip-flop cell and left high-fanout nets unbuffered, which made the first timing numbers meaningless | Cell report and slews far outside the library tables | Smaller flip-flop allowed; ideal buffer trees modelled in `sta.py` |
 
-### 18.3 What was verified independently of the AI
+### 19.3 What was verified independently of the AI's reasoning
 
-- Every gem5 run's checksum against QEMU; the `filter_size = 0` regression against gshare in unit tests and in gem5;
-  unit tests with wrong-path injection under sanitizers; the RTL against the gem5 model's own vectors with mutation
-  testing.
-- Each workload against a predicted outcome before its results were used.
-- _TODO: anything you re-derived by hand, read in the gem5 source, or rejected._
+- Every gem5 and CVA6 run's checksum against QEMU; the `filter_size = 0` regression against gshare in unit tests and
+  in gem5; unit tests with wrong-path injection under sanitizers.
+- The RTL against the gem5 model's own vectors, with mutation testing; the CVA6 predictor against the same vectors
+  (88/88); the two-port design against the chained one by an equivalence test that an injected bug fails.
+- Each workload against a predicted outcome before its results were used; this caught two flawed workloads and a
+  size-unit bug.
+- In ASAP7, the flip-flop count against the storage budget of every configuration.
 
-### 18.4 Claims that rest on the AI's judgement
+### 19.4 Claims that rest on the AI's judgement
 
 - The explanations of the open anomalies (§14) and of the nh losses (§9.5) are interpretations, not isolated tests.
-- References [1]–[7] and [11]–[14] were cited from the AI's knowledge; [8]–[10] and [15] were checked in a paper
-  search; [17] was also checked in a paper search, [16] and [18] were not. _TODO: check the remaining references._
+- References [8]–[10], [14], [15] and [17] were checked in a paper search; the others are cited from the AI's
+  knowledge of the literature and were not checked against the papers.
 
 ## 20. References
 

@@ -1,6 +1,6 @@
 # Proposal: Filtering Biased Branches out of gshare under a Fixed Storage Budget
 
-ECSE 6320 Track B, Topic 4 (gem5-based branch prediction) · Rashid Shabab (solo) · DRAFT 2026-11-19
+ECSE 6320 Track B, Topic 4 (gem5-based branch prediction) · Rashid Shabab (solo) · 2026-11-19
 
 ## 1. Problem statement
 A gshare predictor indexes one table of 2-bit counters with (PC XOR global history). Every

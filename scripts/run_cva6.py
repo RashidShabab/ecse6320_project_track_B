@@ -22,12 +22,16 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CVA6 = Path(os.environ.get("CVA6_BP", Path.home() / "workdir/cva6-bp"))
+# CVA6_BP: the patched CVA6 checkout with the Verilator model built (src/cva6/README.md).
+# CROSS: prefix of the bare-metal RISC-V toolchain (same as src/cva6/sw/Makefile).
+CVA6 = Path(os.environ.get("CVA6_BP", Path.home() / "cva6-bp"))
 SIM = CVA6 / "work-ver/Variane_testharness"
 ELF_DIR = ROOT / "src/cva6/sw/build"
 OUT = ROOT / "results/raw/cva6"
-NM = Path.home() / "workdir/cva6/tools/riscv-gcc13/bin/riscv-none-elf-nm"
-PRELOAD = Path.home() / "noatexit.so"   # avoids a libfesvr double free at exit
+NM = os.environ.get("CROSS", "riscv-none-elf-") + "nm"
+# Preloaded into the simulator: skips C++ static destructors, which avoids a libfesvr
+# double free at exit. Built from src/cva6/tools/noatexit.c on first use.
+PRELOAD = ELF_DIR / "noatexit.so"
 
 # ptrchase (memory-bound, ~0 mispredictions, slowest to simulate) is left out on CVA6.
 # Short runs first, so a broken configuration shows up early.
@@ -91,6 +95,9 @@ def main():
         return
     if not SIM.exists():
         sys.exit(f"no model at {SIM}; build it first (src/cva6/README.md)")
+    if not PRELOAD.exists():
+        subprocess.run(["cc", "-shared", "-fPIC", "-O2", "-o", str(PRELOAD),
+                        str(ROOT / "src/cva6/tools/noatexit.c")], check=True)
     with ThreadPoolExecutor(a.j) as ex:
         futs = [ex.submit(run, *j) for j in jobs]
         for k, f in enumerate(as_completed(futs), 1):

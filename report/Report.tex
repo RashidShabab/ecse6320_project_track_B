@@ -236,8 +236,9 @@ branch-vs-memory separation (r = 0.99 between $\Delta$cycles and
 $\Delta$mispredictions, L2 misses unchanged) \\
 Reproducibility and AI use (20) & GitHub, scripts, data,
 README, AI note & §17, §19 & One \texttt{make} target per
-step; resumable experiment runner; per-run CSVs and figures
-in the repository; environment snapshot; AI-use note with
+step; resumable experiment runners; per-run CSVs, figures
+and the compressed raw output in the repository; environment
+snapshot; AI-use note with the division of work and the AI
 errors found \\
 Presentation and report quality (30) & Figures, narrative,
 limitations, lessons & All, §14--§16, §18 & 11 figures, a
@@ -2027,14 +2028,13 @@ Lessons:
 
 \subsection{19. AI-use note}\label{ai-use-note}
 
-\emph{Draft from what is recorded in the repository and the
-session history. Parts marked \textbf{TODO} need the
-author's input before submission.}
+I used Claude (Anthropic) through Claude Code as a coding,
+analysis and writing assistant inside the project folder. I
+set the question and scope and made each decision listed
+below; Claude wrote most of the code and text, ran the
+tools, and reported results back for those decisions.
 
-I used Claude (Anthropic) as a coding and writing assistant
-inside the project folder, through Claude Code.
-
-\subsubsection{18.1 Division of
+\subsubsection{19.1 Division of
 work}\label{division-of-work}
 
 \begin{longtable}[]{@{}
@@ -2047,45 +2047,51 @@ Stage
 \end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
 What the AI did
 \end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-What I did
+What I decided or did
 \end{minipage} \\
 \midrule\noalign{}
 \endhead
 \bottomrule\noalign{}
 \endlastfoot
-Proposal and design & \emph{TODO} & \emph{TODO: chose the
-topic and question; \ldots{}} \\
-gshare port (0001) & Co-wrote the port (the commit carries a
-co-author trailer) & \emph{TODO: which parts you wrote,
-reviewed or changed} \\
+Proposal and design & Drafted the proposal (gshare port plus
+a storage-matched filtered gshare) & Chose Topic 4, RISC-V
+and a solo project; approved the proposal \\
+gshare port (0001) & Wrote the port to the gem5 v26
+interface and its validation against theory & Approved the
+port as step 1 of the modification \\
 FilteredGshareBP (0002) & Wrote the C++ predictor,
 SimObject, \texttt{apply.py} and unit tests from the
-proposal's design & \emph{TODO} \\
-Workloads and config & \emph{TODO} & \emph{TODO} \\
-Experiments & Wrote \texttt{run\_matrix.py} experiments and
-the parser columns; started the sweeps and checked checksums
-& \emph{TODO} \\
+proposal's design & Approved the design and the
+storage-matching rule \\
+Workloads and config & Wrote the 7 kernels with a predicted
+outcome for each, the gem5 config script and the QEMU
+checksum check & --- \\
+Experiments & Wrote \texttt{run\_matrix.py}, ran the sweeps
+and checked every checksum & Agreed the order of the
+experiments \\
 RTL & Wrote the SystemVerilog predictor, testbench, vector
-generator, Python transcription, Yosys and Cadence scripts;
-installed Yosys from pip; ran simulation, mutation tests,
-lint and synthesis & \emph{TODO} \\
-Analysis and figures & Wrote the plotting scripts, computed
-the tables and regressions in this report, proposed
-interpretations & \emph{TODO} \\
-CVA6 integration & Wrote the two-port predictor, CVA6
-frontend/perf-counter changes, branch queue, bare-metal
-runtime, sweep runner, parser and plots; found and fixed the
-two-port depth problem; ran the 120-run sweep &
-\emph{TODO} \\
-Physical design & Wrote the ASAP7 Genus/Innovus scripts
-(dry-run tested with stub tools), the Yosys ASAP7 script and
-the timing script \texttt{sta.py}; ran the 9 syntheses &
-\emph{TODO: ran the Cadence flow on the ECSE server?} \\
-Writing & Drafted this report, the README and the lab notes
-& \emph{TODO: reviewed and edited} \\
+generator, Python transcription and synthesis scripts; ran
+simulation, mutation tests, lint and synthesis & Asked for
+the RTL path and for an editable block diagram of the
+module \\
+CVA6 integration & Wrote the two-port predictor, the CVA6
+changes, branch queue, bare-metal runtime, sweep runner,
+parser and plots; found and fixed the two-port depth problem
+& Asked for the CVA6 integration; reduced the matrix
+(dropped the 16 K budget and \texttt{ptrchase}); chose 10
+parallel runs; approved the counting-sort setup for
+\texttt{sorted} \\
+Physical design & Wrote the Cadence flow (not run) and the
+Yosys ASAP7 flow with its timing script; ran the 9 syntheses
+& Chose ASAP7 as the cell library and the predictor block
+(not all of CVA6) as the scope \\
+Analysis and writing & Wrote the plotting scripts, computed
+the tables and regressions, proposed interpretations,
+drafted this report and the README & Asked for the
+experiment timeline and the LaTeX results section \\
 \end{longtable}
 
-\subsubsection{18.2 AI errors found during the
+\subsubsection{19.2 AI errors found during the
 project}\label{ai-errors-found-during-the-project}
 
 \begin{longtable}[]{@{}
@@ -2139,31 +2145,39 @@ runs rerun \\
 which ran out of memory (2.3 GB each) & The sweep was
 stopped by the memory limit & Restarted with 10 in
 parallel \\
-\emph{TODO} & \emph{Earlier errors (e.g.~the first m5op
-macro, the size-unit bug, the two flawed workloads): who
-made them, and who caught them?} & & \\
+9 & The first ASAP7 mapping used the largest flip-flop cell
+and left high-fanout nets unbuffered, which made the first
+timing numbers meaningless & Cell report and slews far
+outside the library tables & Smaller flip-flop allowed;
+ideal buffer trees modelled in \texttt{sta.py} \\
 \end{longtable}
 
-\subsubsection{18.3 What was verified independently of the
-AI}\label{what-was-verified-independently-of-the-ai}
+\subsubsection{19.3 What was verified independently of the
+AI's
+reasoning}\label{what-was-verified-independently-of-the-ais-reasoning}
 
 \begin{itemize}
 \tightlist
 \item
-  Every gem5 run's checksum against QEMU; the
+  Every gem5 and CVA6 run's checksum against QEMU; the
   \texttt{filter\_size\ =\ 0} regression against gshare in
   unit tests and in gem5; unit tests with wrong-path
-  injection under sanitizers; the RTL against the gem5
-  model's own vectors with mutation testing.
+  injection under sanitizers.
+\item
+  The RTL against the gem5 model's own vectors, with
+  mutation testing; the CVA6 predictor against the same
+  vectors (88/88); the two-port design against the chained
+  one by an equivalence test that an injected bug fails.
 \item
   Each workload against a predicted outcome before its
-  results were used.
+  results were used; this caught two flawed workloads and a
+  size-unit bug.
 \item
-  \emph{TODO: anything you re-derived by hand, read in the
-  gem5 source, or rejected.}
+  In ASAP7, the flip-flop count against the storage budget
+  of every configuration.
 \end{itemize}
 
-\subsubsection{18.4 Claims that rest on the AI's
+\subsubsection{19.4 Claims that rest on the AI's
 judgement}\label{claims-that-rest-on-the-ais-judgement}
 
 \begin{itemize}
@@ -2172,11 +2186,10 @@ judgement}\label{claims-that-rest-on-the-ais-judgement}
   The explanations of the open anomalies (§14) and of the nh
   losses (§9.5) are interpretations, not isolated tests.
 \item
-  References {[}1{]}--{[}7{]} and {[}11{]}--{[}14{]} were
-  cited from the AI's knowledge; {[}8{]}--{[}10{]} and
-  {[}15{]} were checked in a paper search; {[}17{]} was also
-  checked in a paper search, {[}16{]} and {[}18{]} were not.
-  \emph{TODO: check the remaining references.}
+  References {[}8{]}--{[}10{]}, {[}14{]}, {[}15{]} and
+  {[}17{]} were checked in a paper search; the others are
+  cited from the AI's knowledge of the literature and were
+  not checked against the papers.
 \end{itemize}
 
 \subsection{20. References}\label{references}

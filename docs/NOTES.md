@@ -183,7 +183,7 @@ shows mechanisms, not cost-efficiency; the `size` and `filter` sweeps are storag
   copy of the summary in `results/rtl_synth.csv`). Generic flow: FFs = storage bits in every
   config. At equal storage fgshare is within ~1 % of gshare in cells and LUTs (halving the
   gshare table pays for the filter), but its xc7 logic depth is 8-14 levels longer (filter
-  saturation check + mux in front of the output). Genus still to do.
+  saturation check + mux in front of the output). Standard-cell results: `src/cva6/pd/` (ASAP7).
 - Side observation from the vectors: the period-8 loop with its back-edge jump needs 16
   history bits; fg512 with H = 10 misses every exit, with H = 16 almost none (21 / 8000).
 

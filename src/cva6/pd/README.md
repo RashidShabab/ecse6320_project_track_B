@@ -5,14 +5,14 @@ This flow builds the two-port predictor block (`rtl/synth/fgshare_fixed.sv` arou
 reports area, timing (Fmax) and power, and writes a GDS. It covers the predictor only, not
 the whole CVA6 core, which would need SRAM macros that ASAP7 doesn't provide.
 
-**Status:** the Cadence flow (`run_pd.sh`) is written and dry-run tested with stub tools and
-a mock ASAP7 folder, but **has not yet been run with real Genus/Innovus**. Expect small fixes
-on the first run: command spellings differ between tool versions, and report formats affect
-`collect.py`.
-
-An open-source cross-check has been run: `yosys_asap7.sh` maps the same 9 configurations
-onto the ASAP7 RVT cells with Yosys and ABC, and `sta.py` times the mapped netlists with the
-.lib delay tables (see "Yosys + ASAP7 results" below).
+Two flows:
+- **Yosys + ASAP7 (run; results below).** `yosys_asap7.sh` maps the 9 configurations onto the
+  ASAP7 RVT cells with Yosys and ABC, and `sta.py` times the mapped netlists with the .lib delay
+  tables.
+- **Cadence Genus + Innovus (`run_pd.sh`).** Synthesis, place and route and GDS for the same
+  configurations. It was dry-run tested with stub tools and a mock ASAP7 folder but not run
+  with the Cadence tools in this project, so it has no results here; command spellings can
+  differ between tool versions, and the report formats affect `collect.py`.
 
 ## Setup on the server (once, csh)
 

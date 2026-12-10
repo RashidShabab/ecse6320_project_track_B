@@ -2,7 +2,9 @@
 #   make            -> build/<variant>.elf
 # Same sources and variant arguments as src/workloads; -DCVA6 turns roi_begin/roi_end
 # into CVA6 performance-counter reads (common/cva6_rt.c).
-CROSS  ?= $(HOME)/workdir/cva6/tools/riscv-gcc13/bin/riscv-none-elf-
+# CROSS: prefix of a bare-metal RISC-V GCC with newlib (here GCC 13.1, the toolchain CVA6
+# installs under its tools/ folder); override with make CROSS=/path/to/riscv-none-elf-
+CROSS  ?= riscv-none-elf-
 CC     := $(CROSS)gcc
 WL     := ../../workloads
 CFLAGS := -O2 -march=rv64imafdc_zicsr_zifencei -mabi=lp64d -mcmodel=medany -static \

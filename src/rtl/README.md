@@ -4,7 +4,9 @@ A synthesizable SystemVerilog version of `FilteredGshareBP`
 (`src/gem5/patches/0002-filtered-gshare`). The same module with `FILTER_ENTRIES = 0` is a
 plain gshare, so baseline and proposal come from one RTL source and are compared at equal
 storage. Verified against golden vectors made by the C++ predictor that runs inside gem5;
-synthesized with Yosys (generic gates and Xilinx 7-series) and Cadence Genus.
+synthesized with Yosys (generic gates and Xilinx 7-series). Scripts for Cadence Genus and
+Xcelium are included but were not run. The two-port version used in CVA6, and its ASAP7
+standard-cell results, are in `src/cva6/`.
 
 ## Files
 | Path | Contents |
@@ -16,7 +18,7 @@ synthesized with Yosys (generic gates and Xilinx 7-series) and Cadence Genus.
 | `configs.txt` | Configurations shared by simulation and synthesis |
 | `run_sim.sh` | Vectors + Icarus simulation of every configuration -> `build/sim_results.txt` |
 | `synth/run_synth.sh`, `synth/summarize.py` | Yosys flows -> `build/synth_summary.csv` |
-| `cadence/genus.tcl`, `cadence/constraints.sdc` | Genus logic synthesis (fill in library paths) |
+| `cadence/genus.tcl`, `cadence/constraints.sdc` | Genus logic synthesis (set `LIB_DIR` / `LIB_FILES` to a cell library) |
 | `cadence/xcelium.sh` | Same testbench in Xcelium |
 
 ## Interface and timing
@@ -112,7 +114,8 @@ Requires `iverilog` >= 11 and `yosys` >= 0.10 (`sudo apt install iverilog yosys`
   | fg2048 | 8,204 | 53,563 | 22 | 123 | 64 | 61 |
 
   At equal storage the filter costs no extra logic (within ~1 %), but lengthens the xc7
-  predict path by 8-14 levels. Depth is a Yosys cell count, not timing. Genus: not run.
+  predict path by 8-14 levels. Depth is a Yosys cell count, not timing; timing in ASAP7 cells
+  for the two-port version is in `src/cva6/pd/README.md`.
 - Scope: the testbench keeps one branch in flight (in-order, like the C++ vectors), so
   overlapping predict/update traffic to the same entry is not exercised.
 
@@ -122,5 +125,5 @@ Requires `iverilog` >= 11 and `yosys` >= 0.10 (`sudo apt install iverilog yosys`
   modelled.
 - The update port reads the counter it writes (read-modify-write) through a second read
   port; the testbench never issues an update and a predict to the same entry in one cycle.
-- Yosys reports cell counts and logic depth (`ltp`), not timing; timing and area come from
-  Genus with a real library.
+- Yosys reports cell counts and logic depth (`ltp`) here, not timing. For timing in a real
+  cell library see the ASAP7 results of the two-port version in `src/cva6/pd/`.
