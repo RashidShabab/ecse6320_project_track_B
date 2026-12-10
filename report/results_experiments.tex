@@ -280,6 +280,12 @@ timed with the library's delay tables (no wires), the filter costs $-0.3$ to $+4
 storage and its worst path is within 6\,\% of gshare's (1.70 / 1.43 / 1.19\,GHz against 1.71 / 1.35 /
 1.16\,GHz at 256 / 1\,K / 4\,K counters), while nh is 29--33\,\% slower (1.32 / 1.02 / 0.87\,GHz). In
 every configuration the flip-flop count equals the storage budget.
+Against CVA6's own predictor (a 128-entry two-bit BHT, 384 flip-flops, 437.5\,\textmu m$^2$), the
+history predictors also need the 32-entry in-flight branch queue that training at resolve requires:
+with it, the cheapest (gshare, 256 counters) is 2{,}284\,\textmu m$^2$, $5.2\times$ the BHT, of which
+85\,\% is the queue, for 31\,\% lower MPKI (31.5 $\to$ 21.7) and 3.8\,\% higher IPC. The worst path of
+every queued design (1.64--1.91\,ns, against 1.13\,ns for the BHT) is the training path through the
+queue head and a 64-bit PC compare, not the prediction.
 
 Absolute numbers are not expected to equal gem5's: the CVA6 binaries are built with GCC~13 and
 newlib instead of GCC~15 and glibc, the CVA6 history holds conditional branches only, and CVA6

@@ -103,6 +103,49 @@ path classes, and GHz = 1 / worst.
   filter lookup (the logic-depth result in `../README.md`, now in ps).
 - **Not included:** wires, clock tree, placement; the Cadence flow adds them.
 
+## Against CVA6's own BHT (no Cadence)
+
+The table above is the bare predictor. In CVA6 it also needs the in-flight branch queue of
+`../rtl/fgshare_bp.sv` (32 entries, 64-bit PC + index/history metadata each) to train at
+resolve, while CVA6's own BHT (`core/frontend/bht.sv`, 128 × 2-bit, 2 ports) needs nothing
+else. `synth_cva6_bp.sh` synthesizes both the same way: the BHT exactly as CVA6 builds it
+(`cva6_wrap/bht_top.sv`), and `fgshare_bp` + core at the 9 sizes (`cva6_wrap/fgbp_top.sv`;
+the plusarg configuration registers become constants). CVA6's packages and type parameters
+are beyond Yosys's SystemVerilog, so [sv2v](https://github.com/zachjs/sv2v) (v0.0.13, one
+prebuilt binary) converts them first.
+
+```sh
+export ASAP7_ROOT=~/pdk/asap7sc7p5t_28 CVA6_BP=~/cva6-bp SV2V=~/tools/bin/sv2v
+./synth_cva6_bp.sh                            # bht + 9 bp_* configurations, 1-5 min each
+python3 yosys_summary.py                      # also writes results/processed/asap7_cva6_bp.csv
+STA_TRACE=1 python3 sta.py build/yosys/bp_g1024/netlist.json $ASAP7_ROOT/LIB/NLDM/*_RVT_TT_*.lib
+```
+
+| Design | FFs | Cells | Area (µm²) | × BHT | Queue (µm²) | Predict (ps) | Worst (ps) |
+|---|---|---|---|---|---|---|---|
+| CVA6 BHT | 384 | 3,911 | 437.5 | 1.0 | — | 642 | 1,129 |
+| bp_g256 | 3,168 | 20,203 | 2,284.1 | 5.2 | 1,933 | 389 | 1,706 |
+| bp_fg256 | 3,328 | 20,413 | 2,318.7 | 5.3 | 1,950 | 419 | 1,666 |
+| bp_fgnh256 | 3,360 | 20,082 | 2,326.8 | 5.3 | 1,956 | 697 | 1,646 |
+| bp_g1024 | 4,836 | 27,160 | 3,363.6 | 7.7 | 1,988 | 495 | 1,642 |
+| bp_fg1024 | 5,060 | 29,535 | 3,519.6 | 8.0 | 2,141 | 506 | 1,773 |
+| bp_fgnh1024 | 5,092 | 30,340 | 3,556.8 | 8.1 | 2,173 | 914 | 1,906 |
+| bp_g4096 | 11,112 | 61,471 | 7,794.4 | 17.8 | 2,263 | 568 | 1,792 |
+| bp_fg4096 | 11,400 | 65,010 | 7,991.9 | 18.3 | 2,475 | 666 | 1,709 |
+| bp_fgnh4096 | 11,432 | 65,534 | 7,955.3 | 18.2 | 2,438 | 1,116 | 1,819 |
+
+"Queue" = area over the bare core of the same name (queue, its control, CVA6 glue).
+
+- **The queue dominates at small sizes:** 85 % of the area at 256 counters, 29 % at 4K;
+  2,650–3,230 extra flip-flops, 2,048 of them the queued PCs.
+- **Predict paths** of g/fg (389–666 ps) are in the BHT's range (642 ps); nh's are longer.
+- **Worst paths are training paths** (`STA_TRACE=1`): queue head read (32:1 mux of 64-bit
+  PCs) → 64-bit compare with the resolved PC → counter update, in one cycle; the BHT's worst
+  is its update too. Pipelining the update and storing a short PC tag would shorten both the
+  path and the queue (not tried).
+- **Check:** in the converted BHT exactly the PC index bits drive logic (6 bits of `vpc`, 7 of
+  the update PC); the queued designs use all 64 PC bits (the compare) and none of the target.
+
 ## Things to know
 
 - **Constraints** (`constraints.sdc`): the predict path is combinational, as in CVA6's

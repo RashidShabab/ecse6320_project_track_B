@@ -74,6 +74,7 @@ output checksum matches QEMU.
 | Best use of the same bits | A larger gshare; better still, a tournament predictor (18.0–19.0 MPKI at every size) | `size` sweep |
 | Cost of one misprediction | ~9 cycles on the baseline core; **+1.00 cycle per extra front-end stage** | `compare`, `penalty` |
 | Hardware cost of the filter | At equal storage within ~1 % of gshare in cells and LUTs, but 8–14 logic levels deeper on a 7-series FPGA. In ASAP7 7 nm (two ports): −0.3 to +4.8 % area, same clock; nh ~30 % slower | Yosys 0.71, ASAP7 |
+| Cost against CVA6's own predictor | With the branch queue needed to train at resolve, the cheapest history predictor is **5.2× the BHT's area** (2,284 vs 438 µm²), 85 % of it the queue; for that, −31 % MPKI and +3.8 % IPC on CVA6 | ASAP7, CVA6 BHT vs 9 configurations |
 | Does it hold in a real core? | **Yes, same result.** On CVA6, mean MPKI 26.1 / 22.5 / 28.4 vs gshare 21.7 / 21.6 / 21.4; IPC 1.5–2.9 % lower; gem5 and CVA6 agree at r = 0.986 | CVA6 RTL, 3 budgets, 12 workloads |
 
 These were the main findings:
@@ -96,7 +97,8 @@ These were the main findings:
   filter loses for the same two reasons, and the two simulators agree closely on every predictor and workload.
   Building it there also showed a hardware cost gem5 cannot: a second prediction port nearly doubled the logic depth
   until the second slot's history was decoupled. In ASAP7 7 nm cells the filter costs at most ~5 % area and no clock
-  speed, while the nh variant is about 30 % slower.
+  speed, while the nh variant is about 30 % slower. Against CVA6's own 384-bit BHT, the real cost is the branch queue
+  that training at resolve needs: the cheapest history predictor is 5.2× the BHT's area, mostly queue.
 
 ## 2. Grading rubric coverage
 
@@ -104,7 +106,7 @@ These were the main findings:
 |----------------|---------------|-------|------------------------------------------------|
 | Literature / context review (20) | Relevant prior work; clear gap | §3 | Two-level and hybrid predictors, interference-reduction work (agree, bi-mode, skewed), the original PHT-update filter (Chang, Evers & Patt 1996), bias-free history and bias-based filtering, TAGE-SC-L; the gap: no storage-matched re-evaluation of update filtering against modern baselines, and no working gshare in gem5 v26 |
 | Problem definition and design clarity (40) | Question, scope, assumptions, baseline, approach | §4, §5 | One question; storage-matching rule with exact bit counts; baselines (bimodal, gshare, tournament, bi-mode) and upper reference (TAGE-SC-L 64KB); design of the filter and of the out-of-history variant; pre-experiment hypotheses (§5.6) |
-| Implementation / model / RTL rigor (45) | Credible model with correctness checks | §5.2, §5.5, §6, §12, §13 | gshare port validated against theory; `filter_size=0` equals gshare in unit tests and on all 13 gem5 workloads; unit tests with injected wrong-path branches under ASan/UBSan; checksums vs QEMU on all 908 runs; two flawed workloads found and fixed; RTL matched against the gem5 C++ model (48/48, plus 44/44 with wrong-path injection), 10/10 injected bugs caught, Yosys synthesis; integrated into the CVA6 core (88/88 golden vectors, equivalence test of the two-port design, 0 desyncs and QEMU checksums on all 120 runs); ASAP7 7 nm synthesis of all 9 two-port configurations with library-based timing (flip-flops = storage bits in each). Gap: Cadence Genus/Innovus flow written but not run, so no wires or power |
+| Implementation / model / RTL rigor (45) | Credible model with correctness checks | §5.2, §5.5, §6, §12, §13 | gshare port validated against theory; `filter_size=0` equals gshare in unit tests and on all 13 gem5 workloads; unit tests with injected wrong-path branches under ASan/UBSan; checksums vs QEMU on all 908 runs; two flawed workloads found and fixed; RTL matched against the gem5 C++ model (48/48, plus 44/44 with wrong-path injection), 10/10 injected bugs caught, Yosys synthesis; integrated into the CVA6 core (88/88 golden vectors, equivalence test of the two-port design, 0 desyncs and QEMU checksums on all 120 runs); ASAP7 7 nm synthesis of all 9 two-port configurations with library-based timing (flip-flops = storage bits in each), and of CVA6's own BHT against each predictor with its branch queue. Gap: Cadence Genus/Innovus flow written but not run, so no wires or power |
 | Quantitative analysis and insight (45) | Metrics, sensitivity, interpretation | §6–§11 | MPKI, accuracy, IPC, storage bits, filter internals, wrong-path lookups; sweeps of budget, filter size, confidence bits, history length, table size, depth, ROB; a mechanism for every loss; branch-vs-memory separation (r = 0.99 between Δcycles and Δmispredictions, L2 misses unchanged) |
 | Reproducibility and AI use (20) | GitHub, scripts, data, README, AI note | §17, §19 | One `make` target per step; resumable experiment runners; per-run CSVs, figures and the compressed raw output in the repository; environment snapshot; AI-use note with the division of work and the AI errors found |
 | Presentation and report quality (30) | Figures, narrative, limitations, lessons | All, §14–§16, §18 | 11 figures, a datapath diagram and an experiment timeline (all plots in `figures/`); hypothesis and outcome per experiment; open anomalies; limitations; next steps; lessons learned |
@@ -734,6 +736,48 @@ high-fanout nets, but **no wires**, so absolute numbers are optimistic. "Predict
 A Cadence Genus → Innovus → GDS flow for the same configurations (`src/cva6/pd/run_pd.sh`) adds wires, clock tree
 and placement. It is written and dry-run tested but has not been run with the real tools (§15).
 
+### 13.5 Against CVA6's own predictor
+
+The table above compares predictors at equal storage. The baseline a CVA6 designer starts from is different: the
+core's own BHT (`core/frontend/bht.sv`, 128 two-bit counters, two predictions per fetch, 384 flip-flops). It is
+updated directly from the resolved PC, so it needs nothing else. The history-based predictors need the in-flight
+branch queue of §13.1 (`fgshare_bp.sv`, 32 entries holding each branch's 64-bit PC and its index and history
+metadata) to train at resolve. Both were synthesized the same way as §13.4: the BHT exactly as CVA6 instantiates it,
+and each predictor together with its queue (`src/cva6/pd/synth_cva6_bp.sh`; `sv2v` converts CVA6's
+SystemVerilog packages for Yosys). Accuracy and IPC are the 12-workload means from §13.3.
+
+| Design | Flip-flops | Cells | Area (µm²) | × BHT | of which queue (µm²) | Predict (ps) | Worst path (ps) | CVA6 MPKI | CVA6 IPC |
+|---|---|---|---|---|---|---|---|---|---|
+| CVA6 BHT | 384 | 3,911 | 437.5 | 1.0 | — | 642 | 1,129 | 31.5 | 0.666 |
+| gshare 256 + queue | 3,168 | 20,203 | 2,284.1 | 5.2 | 1,933 | 389 | 1,706 | 21.7 | 0.691 |
+| fgshare 256 + queue | 3,328 | 20,413 | 2,318.7 | 5.3 | 1,950 | 419 | 1,666 | 26.1 | 0.680 |
+| nh 256 + queue | 3,360 | 20,082 | 2,326.8 | 5.3 | 1,956 | 697 | 1,646 | 25.6 | 0.680 |
+| gshare 1K + queue | 4,836 | 27,160 | 3,363.6 | 7.7 | 1,988 | 495 | 1,642 | 21.6 | 0.692 |
+| fgshare 1K + queue | 5,060 | 29,535 | 3,519.6 | 8.0 | 2,141 | 506 | 1,773 | 22.5 | 0.689 |
+| nh 1K + queue | 5,092 | 30,340 | 3,556.8 | 8.1 | 2,173 | 914 | 1,906 | 27.4 | 0.677 |
+| gshare 4K + queue | 11,112 | 61,471 | 7,794.4 | 17.8 | 2,263 | 568 | 1,792 | 21.4 | 0.693 |
+| fgshare 4K + queue | 11,400 | 65,010 | 7,991.9 | 18.3 | 2,475 | 666 | 1,709 | 28.4 | 0.673 |
+| nh 4K + queue | 11,432 | 65,534 | 7,955.3 | 18.2 | 2,438 | 1,116 | 1,819 | 28.5 | 0.674 |
+
+"Of which queue" is the area over the bare predictor of §13.4 (the queue, its control and the CVA6 glue); IPC is the
+geometric mean.
+
+- **The cheapest history predictor is 5.2× the BHT's area,** and most of that is the queue, not the tables: at 256
+  counters the queue is 85 % of the area (1,933 of 2,284 µm²), at 4 K still 29 %. It adds 2,650–3,230 flip-flops, of
+  which 2,048 hold the branch PCs.
+- **For that area, gshare 256 cuts CVA6's MPKI by 31 % (31.5 → 21.7) and raises IPC by 3.8 %.** The larger tables buy
+  almost nothing more on these kernels (21.4 MPKI at 4 K for 3.4× the area of gshare 256), and the filter, which
+  costs almost no area of its own (§13.4), does not beat gshare at any size on CVA6 (§13.3).
+- **Timing:** the predict paths of gshare and fgshare (389–666 ps) are in the same range as the BHT's (642 ps); nh's
+  are longer (697–1,116 ps), as in §13.4. The worst path of every queued design (1.64–1.91 ns) is the training path,
+  traced with `STA_TRACE=1`: read the queue head (32-to-1 multiplexer of 64-bit PCs), compare it with the resolved PC,
+  then update the counters, all in one cycle. The BHT's worst path is also its update (1.13 ns, resolved PC to
+  counter). With wires, a real CVA6 clock would need that training path pipelined (register the resolved branch,
+  update a cycle later), which the predictor tolerates.
+- **Cheaper queue, not tried:** the 64-bit PC in each entry is there for the order check that counts desyncs (zero
+  in all 120 runs, §13.1). A few PC bits, or none, would remove most of the 2,048 PC flip-flops and shorten the
+  training path. This is a design note; I did not synthesize it.
+
 ## 14. Anomalies and open questions
 
 1. **Plain TAGE mispredicts `pattern4`** (26.3 MPKI, exactly half of bimodal's 52.6) while it predicts periods 8–32
@@ -790,6 +834,8 @@ and placement. It is written and dry-run tested but has not been run with the re
 5. **Explain the open anomalies** of §14 by tracing indices for the affected branches.
 6. **Fix the squash-cycle statistic**, and run the ASAP7 Genus/Innovus flow (`src/cva6/pd/`) for timing, area
    and power of each configuration.
+7. **Shrink the CVA6 branch queue** (a short PC tag instead of the full 64-bit PC) and pipeline its training path,
+   then repeat the comparison with CVA6's BHT (§13.5).
 
 ## 17. Reproducibility
 
@@ -829,7 +875,8 @@ still be correlated, and filtering it throws the correlation away. Giving the sa
 better history length, or using a local-history component all do more. A deeper pipeline makes every one of the
 filter's extra mispredictions more expensive, at one cycle per stage. The same result holds inside a real core: on
 CVA6 the filter loses for the same reasons, and building it there showed a hardware cost the simulator could not,
-since a second prediction port nearly doubles the logic depth unless its history is decoupled.
+since a second prediction port nearly doubles the logic depth unless its history is decoupled, and training at resolve
+needs a branch queue that, at small sizes, is larger than the predictor itself.
 
 Lessons:
 
@@ -862,7 +909,7 @@ tools, and reported results back for those decisions.
 | Experiments | Wrote `run_matrix.py`, ran the sweeps and checked every checksum | Agreed the order of the experiments |
 | RTL | Wrote the SystemVerilog predictor, testbench, vector generator, Python transcription and synthesis scripts; ran simulation, mutation tests, lint and synthesis | Asked for the RTL path and for an editable block diagram of the module |
 | CVA6 integration | Wrote the two-port predictor, the CVA6 changes, branch queue, bare-metal runtime, sweep runner, parser and plots; found and fixed the two-port depth problem | Asked for the CVA6 integration; reduced the matrix (dropped the 16 K budget and `ptrchase`); chose 10 parallel runs; approved the counting-sort setup for `sorted` |
-| Physical design | Wrote the Cadence flow (not run) and the Yosys ASAP7 flow with its timing script; ran the 9 syntheses | Chose ASAP7 as the cell library and the predictor block (not all of CVA6) as the scope |
+| Physical design | Wrote the Cadence flow (not run) and the Yosys ASAP7 flow with its timing script; ran the 9 syntheses, and the CVA6 BHT and queued-predictor syntheses with `sv2v` | Chose ASAP7 as the cell library and the predictor block (not all of CVA6) as the scope; asked for the comparison with CVA6's own BHT |
 | Analysis and writing | Wrote the plotting scripts, computed the tables and regressions, proposed interpretations, drafted this report and the README | Asked for the experiment timeline and the LaTeX results section |
 
 ### 19.2 AI errors found during the project
@@ -887,7 +934,8 @@ tools, and reported results back for those decisions.
   (88/88); the two-port design against the chained one by an equivalence test that an injected bug fails.
 - Each workload against a predicted outcome before its results were used; this caught two flawed workloads and a
   size-unit bug.
-- In ASAP7, the flip-flop count against the storage budget of every configuration.
+- In ASAP7, the flip-flop count against the storage budget of every configuration; for the CVA6 BHT, that exactly the
+  index bits of the PC (6 for prediction, 7 for update) reach the logic after `sv2v` conversion.
 
 ### 19.4 Claims that rest on the AI's judgement
 

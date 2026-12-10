@@ -20,10 +20,13 @@ logical-effort buffering), each with the .lib delay and slew of BUFx4f at that l
 What it leaves out: wire resistance and capacitance (no placement), clock skew and
 uncertainty, and I/O delay budgets. Numbers are therefore optimistic and are meant to
 compare configurations; Genus/Innovus (run_pd.sh) gives the real timing.
+With STA_TRACE=1 the worst path of each class is printed to stderr, cell by cell, with
+the Yosys net names (start flip-flop or input, end flip-flop or output).
 """
 import bisect
 import json
 import re
+import os
 import sys
 from collections import defaultdict
 
@@ -146,14 +149,20 @@ def main():
     seq = {n for n, i in insts.items() if any(a["type"] != "combinational" for a in cells[i["type"]]["arcs"])}
     out = {}
     stats = {"max_slew_ps": 0.0, "buf_stage_ps": BUF_TREE["d"]}
+    names = {}
+    for nname, nn in top.get("netnames", {}).items():
+        for i, b in enumerate(nn["bits"]):
+            if isinstance(b, int) and (b not in names or nname.startswith("\\") < names[b].startswith("\\")):
+                names[b] = f"{nname}[{i}]" if len(nn["bits"]) > 1 else nname
     for start in ("in", "reg"):
-        out.update(propagate(start, insts, cells, seq, pi, po, load, drivers, stats))
+        out.update(propagate(start, insts, cells, seq, pi, po, load, drivers, stats, names))
     out.update({k: round(v, 1) for k, v in stats.items()})
     print(json.dumps(out))
 
 
-def propagate(start, insts, cells, seq, pi, po, load, drivers, stats):
+def propagate(start, insts, cells, seq, pi, po, load, drivers, stats, names=None):
     arr = {}                                  # net bit -> (arrival, slew, how)
+    prev = {}                                 # net bit -> (instance, input bit) on the worst path
     if start == "in":
         for b in pi:
             _, extra, s_tree = net(load[b])
@@ -167,6 +176,7 @@ def propagate(start, insts, cells, seq, pi, po, load, drivers, stats):
                         d, s = arc(a, IN_SLEW, load[b])
                         if d > arr.get(b, (-1,))[0]:
                             arr[b] = (d, s, "reg")
+                            prev[b] = (n, None)
 
     # combinational instances in topological order (Kahn on net bits)
     comb = [n for n in insts if n not in seq]
@@ -197,6 +207,7 @@ def propagate(start, insts, cells, seq, pi, po, load, drivers, stats):
                 d, s = arc(a, s_in, load[b])
                 if t_in + d > arr.get(b, (-1,))[0]:
                     arr[b] = (t_in + d, s, how)
+                    prev[b] = (n, src[0])
                     stats["max_slew_ps"] = max(stats["max_slew_ps"], s)
         for p, bits in inst["connections"].items():
             if lc["pins"][p]["dir"] != "input":
@@ -209,9 +220,11 @@ def propagate(start, insts, cells, seq, pi, po, load, drivers, stats):
         raise SystemExit(f"combinational loop or unparsed cells: {len(comb) - done} left")
 
     worst = defaultdict(float)                # "in->out", "reg->reg", ... -> ps
+    end = {}                                  # class -> (end bit, end label)
     for b in po:
-        if b in arr:
-            worst[f"{start}->out"] = max(worst[f"{start}->out"], arr[b][0])
+        if b in arr and arr[b][0] > worst[f"{start}->out"]:
+            worst[f"{start}->out"] = arr[b][0]
+            end[f"{start}->out"] = (b, "output")
     for n in seq:
         inst = insts[n]
         for pin, tabs in cells[inst["type"]]["setup"].items():
@@ -220,7 +233,22 @@ def propagate(start, insts, cells, seq, pi, po, load, drivers, stats):
                     t, s, how = arr[b]
                     su = max(lookup(tabs["rise_constraint"], s, IN_SLEW),
                              lookup(tabs["fall_constraint"], s, IN_SLEW) if tabs["fall_constraint"] else 0)
-                    worst[f"{start}->reg"] = max(worst[f"{start}->reg"], t + su)
+                    if t + su > worst[f"{start}->reg"]:
+                        worst[f"{start}->reg"] = t + su
+                        end[f"{start}->reg"] = (b, f"{inst['type']} {n} setup {su:.0f} ps")
+    if os.environ.get("STA_TRACE") and names is not None:
+        nm = lambda b: names.get(b, f"net{b}")
+        for k, (b, label) in sorted(end.items()):
+            hops, x = [], b
+            while x in prev:
+                n, src = prev[x]
+                hops.append(f"  {arr[x][0]:7.0f} ps  {insts[n]['type']:<26} -> {nm(x)}")
+                if src is None:
+                    break
+                x = src
+            first = nm(x) if x not in prev else "clk->Q"
+            print(f"{k}: {worst[k]:.0f} ps, end at {nm(b)} ({label}), from {first}", file=sys.stderr)
+            print("\n".join(reversed(hops)), file=sys.stderr)
     return {k: round(v, 1) for k, v in worst.items()}
 
 
