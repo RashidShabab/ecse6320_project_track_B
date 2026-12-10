@@ -73,7 +73,7 @@ output checksum matches QEMU.
 | Where it fails | Loops with long trip counts: exactly 2 misses per period instead of 1 | Every budget |
 | Best use of the same bits | A larger gshare; better still, a tournament predictor (18.0–19.0 MPKI at every size) | `size` sweep |
 | Cost of one misprediction | ~9 cycles on the baseline core; **+1.00 cycle per extra front-end stage** | `compare`, `penalty` |
-| Hardware cost of the filter | At equal storage within ~1 % of gshare in cells and LUTs, but 8–14 logic levels deeper on a 7-series FPGA | Yosys 0.71 |
+| Hardware cost of the filter | At equal storage within ~1 % of gshare in cells and LUTs, but 8–14 logic levels deeper on a 7-series FPGA. In ASAP7 7 nm (two ports): −0.3 to +4.8 % area, same clock; nh ~30 % slower | Yosys 0.71, ASAP7 |
 | Does it hold in a real core? | **Yes, same result.** On CVA6, mean MPKI 26.1 / 22.5 / 28.4 vs gshare 21.7 / 21.6 / 21.4; IPC 1.5–2.9 % lower; gem5 and CVA6 agree at r = 0.986 | CVA6 RTL, 3 budgets, 12 workloads |
 
 These were the main findings:
@@ -95,7 +95,8 @@ These were the main findings:
 - **The result carries over to real hardware.** Inside the CVA6 core (in-order, two predictions per cycle) the
   filter loses for the same two reasons, and the two simulators agree closely on every predictor and workload.
   Building it there also showed a hardware cost gem5 cannot: a second prediction port nearly doubled the logic depth
-  until the second slot's history was decoupled.
+  until the second slot's history was decoupled. In ASAP7 7 nm cells the filter costs at most ~5 % area and no clock
+  speed, while the nh variant is about 30 % slower.
 
 ## 2. Grading rubric coverage
 
@@ -103,7 +104,7 @@ These were the main findings:
 |----------------|---------------|-------|------------------------------------------------|
 | Literature / context review (20) | Relevant prior work; clear gap | §3 | Two-level and hybrid predictors, interference-reduction work (agree, bi-mode, skewed), the original PHT-update filter (Chang, Evers & Patt 1996), bias-free history and bias-based filtering, TAGE-SC-L; the gap: no storage-matched re-evaluation of update filtering against modern baselines, and no working gshare in gem5 v26 |
 | Problem definition and design clarity (40) | Question, scope, assumptions, baseline, approach | §4, §5 | One question; storage-matching rule with exact bit counts; baselines (bimodal, gshare, tournament, bi-mode) and upper reference (TAGE-SC-L 64KB); design of the filter and of the out-of-history variant; pre-experiment hypotheses (§5.6) |
-| Implementation / model / RTL rigor (45) | Credible model with correctness checks | §5.2, §5.5, §6, §12, §13 | gshare port validated against theory; `filter_size=0` equals gshare in unit tests and on all 13 gem5 workloads; unit tests with injected wrong-path branches under ASan/UBSan; checksums vs QEMU on all 908 runs; two flawed workloads found and fixed; RTL matched against the gem5 C++ model (48/48, plus 44/44 with wrong-path injection), 10/10 injected bugs caught, Yosys synthesis; integrated into the CVA6 core (88/88 golden vectors, equivalence test of the two-port design, 0 desyncs and QEMU checksums on all 120 runs). Gap: Genus/Innovus flow written for ASAP7 but not run |
+| Implementation / model / RTL rigor (45) | Credible model with correctness checks | §5.2, §5.5, §6, §12, §13 | gshare port validated against theory; `filter_size=0` equals gshare in unit tests and on all 13 gem5 workloads; unit tests with injected wrong-path branches under ASan/UBSan; checksums vs QEMU on all 908 runs; two flawed workloads found and fixed; RTL matched against the gem5 C++ model (48/48, plus 44/44 with wrong-path injection), 10/10 injected bugs caught, Yosys synthesis; integrated into the CVA6 core (88/88 golden vectors, equivalence test of the two-port design, 0 desyncs and QEMU checksums on all 120 runs); ASAP7 7 nm synthesis of all 9 two-port configurations with library-based timing (flip-flops = storage bits in each). Gap: Cadence Genus/Innovus flow written but not run, so no wires or power |
 | Quantitative analysis and insight (45) | Metrics, sensitivity, interpretation | §6–§11 | MPKI, accuracy, IPC, storage bits, filter internals, wrong-path lookups; sweeps of budget, filter size, confidence bits, history length, table size, depth, ROB; a mechanism for every loss; branch-vs-memory separation (r = 0.99 between Δcycles and Δmispredictions, L2 misses unchanged) |
 | Reproducibility and AI use (20) | GitHub, scripts, data, README, AI note | §17, §19 | One `make` target per step; resumable experiment runner; per-run CSVs and figures in the repository; environment snapshot; AI-use note with errors found |
 | Presentation and report quality (30) | Figures, narrative, limitations, lessons | All, §14–§16, §18 | 11 figures, a datapath diagram and an experiment timeline (all plots in `figures/`); hypothesis and outcome per experiment; open anomalies; limitations; next steps; lessons learned |
@@ -702,8 +703,36 @@ at r = 0.986, although the cores differ (out-of-order vs in-order, train at comm
 (GCC 15 with glibc vs GCC 13 with newlib), and CVA6's history holds conditional branches only. The two largest gaps
 are listed in §14.
 
-**Physical design.** A Cadence Genus → Innovus → GDS flow for the predictor block on the ASAP7 7 nm predictive
-library [18] (`src/cva6/pd/`) is written and dry-run tested, but not yet run with the real tools (§15).
+### 13.4 Standard-cell synthesis (ASAP7)
+
+The two-port predictor block was mapped onto the ASAP7 7 nm predictive standard cells [18] (RVT, typical corner)
+with Yosys and ABC, and the mapped netlists were timed with the library's delay tables by a small static timing
+script (`src/cva6/pd/sta.py`). The timing includes cell delays, slews and fanout loads, with ideal buffer trees on
+high-fanout nets, but **no wires**, so absolute numbers are optimistic. "Predict" is the path from `pred_pc` to
+`pred_taken`, which CVA6 uses in the fetch cycle.
+
+| Config | Bits | Flip-flops | Area (µm²) | vs gshare | Predict (ps) | Worst path (ps) | Max clock (GHz) |
+|---|---|---|---|---|---|---|---|
+| gshare 256 | 520 | 520 | 351.5 | — | 435 | 585 | 1.71 |
+| fgshare 256 | 520 | 520 | 368.4 | +4.8 % | 461 | 587 | 1.70 |
+| nh 256 | 520 | 520 | 370.6 | +5.4 % | 704 | 756 | 1.32 |
+| gshare 1K | 2,058 | 2,058 | 1,375.3 | — | 576 | 741 | 1.35 |
+| fgshare 1K | 2,058 | 2,058 | 1,378.7 | +0.3 % | 554 | 700 | 1.43 |
+| nh 1K | 2,058 | 2,058 | 1,383.6 | +0.6 % | 941 | 984 | 1.02 |
+| gshare 4K | 8,204 | 8,204 | 5,531.1 | — | 623 | 865 | 1.16 |
+| fgshare 4K | 8,204 | 8,204 | 5,516.6 | −0.3 % | 741 | 838 | 1.19 |
+| nh 4K | 8,204 | 8,204 | 5,517.7 | −0.2 % | 1,110 | 1,149 | 0.87 |
+
+- **The flip-flop count equals the storage budget** in every configuration, so the storage matching of §4 holds in
+  the gates.
+- **Area:** the filter costs −0.3 % to +4.8 % at equal storage, as in the generic Yosys flow (§12.3); flip-flops are
+  41–44 % of the area.
+- **Timing:** fgshare's worst path is within 6 % of gshare's, and its predict path ranges from 4 % shorter to 19 %
+  longer (4 K). **nh is 29–33 % slower** (predict path 62–78 % longer), confirming in picoseconds the logic-depth
+  cost of §13.2.
+
+A Cadence Genus → Innovus → GDS flow for the same configurations (`src/cva6/pd/run_pd.sh`) adds wires, clock tree
+and placement. It is written and dry-run tested but has not been run with the real tools (§15).
 
 ## 14. Anomalies and open questions
 
@@ -740,7 +769,8 @@ library [18] (`src/cva6/pd/`) is written and dry-run tested, but not yet run wit
 - **One design point for the filter.** Run-length confidence only; no agreement-based, accuracy-based or tagged filter.
 - **RTL:** single-cycle combinational table read (suits small tables); one branch in flight in the standalone
   testbench (the CVA6 runs exercise many in flight); Yosys depth is not timing. The Genus/Innovus flow for ASAP7 is
-  written but has not been run, so there are no timing, area or power numbers from a standard-cell library.
+  written but has not been run. The ASAP7 numbers of §13.4 come from Yosys/ABC and a simple timing script without
+  wires, so they are optimistic, and there are no power numbers.
 - **CVA6 scope.** Bare-metal runs of the same kernels on one in-order core configuration; only the direction
   predictor is changed, and it replaces the BHT rather than combining with it. Three budgets instead of four; the
   `ptrchase` workload and the 16 K budget were dropped to keep RTL simulation time manageable.
@@ -834,7 +864,7 @@ I used Claude (Anthropic) as a coding and writing assistant inside the project f
 | RTL | Wrote the SystemVerilog predictor, testbench, vector generator, Python transcription, Yosys and Cadence scripts; installed Yosys from pip; ran simulation, mutation tests, lint and synthesis | _TODO_ |
 | Analysis and figures | Wrote the plotting scripts, computed the tables and regressions in this report, proposed interpretations | _TODO_ |
 | CVA6 integration | Wrote the two-port predictor, CVA6 frontend/perf-counter changes, branch queue, bare-metal runtime, sweep runner, parser and plots; found and fixed the two-port depth problem; ran the 120-run sweep | _TODO_ |
-| Physical design | Wrote the ASAP7 Genus/Innovus scripts and the results collector; dry-run tested them with stub tools | _TODO: ran them on the ECSE server?_ |
+| Physical design | Wrote the ASAP7 Genus/Innovus scripts (dry-run tested with stub tools), the Yosys ASAP7 script and the timing script `sta.py`; ran the 9 syntheses | _TODO: ran the Cadence flow on the ECSE server?_ |
 | Writing | Drafted this report, the README and the lab notes | _TODO: reviewed and edited_ |
 
 ### 18.2 AI errors found during the project

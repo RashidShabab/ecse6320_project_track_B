@@ -5,9 +5,14 @@ This flow builds the two-port predictor block (`rtl/synth/fgshare_fixed.sv` arou
 reports area, timing (Fmax) and power, and writes a GDS. It covers the predictor only, not
 the whole CVA6 core, which would need SRAM macros that ASAP7 doesn't provide.
 
-**Status:** written and dry-run tested with stub tools and a mock ASAP7 folder. **It has not
-yet been run with real Genus/Innovus.** Expect small fixes on the first run: command
-spellings differ between tool versions, and report formats affect `collect.py`.
+**Status:** the Cadence flow (`run_pd.sh`) is written and dry-run tested with stub tools and
+a mock ASAP7 folder, but **has not yet been run with real Genus/Innovus**. Expect small fixes
+on the first run: command spellings differ between tool versions, and report formats affect
+`collect.py`.
+
+An open-source cross-check has been run: `yosys_asap7.sh` maps the same 9 configurations
+onto the ASAP7 RVT cells with Yosys and ABC, and `sta.py` times the mapped netlists with the
+.lib delay tables (see "Yosys + ASAP7 results" below).
 
 ## Setup on the server (once, csh)
 
@@ -21,8 +26,9 @@ ls $ASAP7_ROOT/LIB/NLDM | head ; ls $ASAP7_ROOT/LEF/scaled ; ls $ASAP7_ROOT/tech
 
 The cell library repository has everything this flow reads: timing (.lib), LEF, tech LEF,
 Quantus tech file and cell GDS. The base PDK (`asap7_pdk_r1p7`) is only needed for
-DRC/LVS decks, which this flow doesn't run. If the .lib files are `.7z` archives, unpack
-them first with `7za x <file>`.
+DRC/LVS decks, which this flow doesn't run. The current release ships the .lib files only as
+`.7z` archives: unpack the ones for your corner first, for example
+`cd $ASAP7_ROOT/LIB/NLDM && foreach f (*_RVT_TT_*.lib.7z) ; 7za x $f ; end`.
 
 ## Run
 
@@ -60,6 +66,42 @@ Each configuration writes:
 | fgnh256 / fgnh1024 / fgnh4096 | half | same | same | filtered branches kept out of the history |
 
 All are two-port (`NPRED=2`), as in CVA6.
+
+## Yosys + ASAP7 results (no Cadence)
+
+```sh
+export ASAP7_ROOT=~/pdk/asap7sc7p5t_28        # LIB/NLDM/*_RVT_TT_*.lib unpacked from .7z
+./yosys_asap7.sh                              # 9 configurations, 2-6 min each
+python3 yosys_summary.py                      # table + results/processed/asap7_yosys.csv
+```
+
+Yosys 0.71 (YoWASP) + ABC, ASAP7 RVT, TT corner, delay target 500 ps. Area is cell area
+from the .lib (real µm², no placement utilization). Timing from `sta.py`: NLDM delay and
+slew tables with fanout loads, ideal BUFx4f trees on high-fanout nets, **no wires**, so the
+paths are optimistic and serve to compare configurations. "Predict" is `pred_pc` →
+`pred_taken` (the path CVA6 uses in the fetch cycle); "worst" is the longest of the four
+path classes, and GHz = 1 / worst.
+
+| Config | Bits | Cells | Flip-flops | Area (µm²) | vs gshare | Predict (ps) | Reg→reg (ps) | Worst (ps) | GHz |
+|---|---|---|---|---|---|---|---|---|---|
+| g256 | 520 | 3,268 | 520 | 351.5 | — | 435 | 585 | 585 | 1.71 |
+| fg256 | 520 | 3,150 | 520 | 368.4 | +4.8 % | 461 | 587 | 587 | 1.70 |
+| fgnh256 | 520 | 3,179 | 520 | 370.6 | +5.4 % | 704 | 756 | 756 | 1.32 |
+| g1024 | 2,058 | 11,795 | 2,058 | 1,375.3 | — | 576 | 703 | 741 | 1.35 |
+| fg1024 | 2,058 | 12,624 | 2,058 | 1,378.7 | +0.3 % | 554 | 682 | 700 | 1.43 |
+| fgnh1024 | 2,058 | 12,625 | 2,058 | 1,383.6 | +0.6 % | 941 | 870 | 984 | 1.02 |
+| g4096 | 8,204 | 48,649 | 8,204 | 5,531.1 | — | 623 | 758 | 865 | 1.16 |
+| fg4096 | 8,204 | 49,226 | 8,204 | 5,516.6 | −0.3 % | 741 | 761 | 838 | 1.19 |
+| fgnh4096 | 8,204 | 48,961 | 8,204 | 5,517.7 | −0.2 % | 1,110 | 1,027 | 1,149 | 0.87 |
+
+- **Check:** the flip-flop count equals the storage budget exactly in every configuration.
+- **Area:** at equal storage the filter costs −0.3 % to +4.8 % (the larger share at 256, where
+  its fixed logic weighs more). Flip-flops are 41–44 % of the area.
+- **Timing:** fgshare's worst path is within 6 % of gshare's (faster at 1K and 4K); its
+  predict path ranges from 4 % shorter to 19 % longer (4K). nh is 29–33 % slower overall and
+  its predict path is 62–78 % longer: the second port's history depends on the first port's
+  filter lookup (the logic-depth result in `../README.md`, now in ps).
+- **Not included:** wires, clock tree, placement; the Cadence flow adds them.
 
 ## Things to know
 

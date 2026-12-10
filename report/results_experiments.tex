@@ -275,6 +275,12 @@ mispredictions for this estimate.
   \label{fig:cva6gem5}
 \end{figure}
 
+\paragraph{Standard cells.} Mapped onto the ASAP7 7\,nm cells (Yosys and ABC, RVT, typical corner) and
+timed with the library's delay tables (no wires), the filter costs $-0.3$ to $+4.8$\,\% area at equal
+storage and its worst path is within 6\,\% of gshare's (1.70 / 1.43 / 1.19\,GHz against 1.71 / 1.35 /
+1.16\,GHz at 256 / 1\,K / 4\,K counters), while nh is 29--33\,\% slower (1.32 / 1.02 / 0.87\,GHz). In
+every configuration the flip-flop count equals the storage budget.
+
 Absolute numbers are not expected to equal gem5's: the CVA6 binaries are built with GCC~13 and
 newlib instead of GCC~15 and glibc, the CVA6 history holds conditional branches only, and CVA6
 trains at resolve rather than at commit. For CVA6, \texttt{sorted} sorts its input with a

@@ -116,7 +116,9 @@ baseline core; \textbf{+1.00 cycle per extra front-end
 stage} & \texttt{compare}, \texttt{penalty} \\
 Hardware cost of the filter & At equal storage within
 $\sim$1 \% of gshare in cells and LUTs, but 8--14
-logic levels deeper on a 7-series FPGA & Yosys 0.71 \\
+logic levels deeper on a 7-series FPGA. In ASAP7 7 nm (two
+ports): $-$0.3 to +4.8 \% area, same clock; nh
+$\sim$30 \% slower & Yosys 0.71, ASAP7 \\
 Does it hold in a real core? & \textbf{Yes, same result.} On
 CVA6, mean MPKI 26.1 / 22.5 / 28.4 vs gshare 21.7 / 21.6 /
 21.4; IPC 1.5--2.9 \% lower; gem5 and CVA6 agree at r =
@@ -167,7 +169,10 @@ These were the main findings:
   simulators agree closely on every predictor and workload.
   Building it there also showed a hardware cost gem5 cannot:
   a second prediction port nearly doubled the logic depth
-  until the second slot's history was decoupled.
+  until the second slot's history was decoupled. In ASAP7 7
+  nm cells the filter costs at most $\sim$5 \% area
+  and no clock speed, while the nh variant is about 30 \%
+  slower.
 \end{itemize}
 
 \clearpage
@@ -218,8 +223,10 @@ model (48/48, plus 44/44 with wrong-path injection), 10/10
 injected bugs caught, Yosys synthesis; integrated into the
 CVA6 core (88/88 golden vectors, equivalence test of the
 two-port design, 0 desyncs and QEMU checksums on all 120
-runs). Gap: Genus/Innovus flow written for ASAP7 but not
-run \\
+runs); ASAP7 7 nm synthesis of all 9 two-port configurations
+with library-based timing (flip-flops = storage bits in
+each). Gap: Cadence Genus/Innovus flow written but not run,
+so no wires or power \\
 Quantitative analysis and insight (45) & Metrics,
 sensitivity, interpretation & §6--§11 & MPKI, accuracy, IPC,
 storage bits, filter internals, wrong-path lookups; sweeps
@@ -1703,10 +1710,91 @@ the binaries differ (GCC 15 with glibc vs GCC 13 with
 newlib), and CVA6's history holds conditional branches only.
 The two largest gaps are listed in §14.
 
-\textbf{Physical design.} A Cadence Genus $\rightarrow$ Innovus $\rightarrow$ GDS
-flow for the predictor block on the ASAP7 7 nm predictive
-library {[}18{]} (\texttt{src/cva6/pd/}) is written and
-dry-run tested, but not yet run with the real tools (§15).
+\subsubsection{13.4 Standard-cell synthesis
+(ASAP7)}\label{standard-cell-synthesis-asap7}
+
+The two-port predictor block was mapped onto the ASAP7 7 nm
+predictive standard cells {[}18{]} (RVT, typical corner)
+with Yosys and ABC, and the mapped netlists were timed with
+the library's delay tables by a small static timing script
+(\texttt{src/cva6/pd/sta.py}). The timing includes cell
+delays, slews and fanout loads, with ideal buffer trees on
+high-fanout nets, but \textbf{no wires}, so absolute numbers
+are optimistic. ``Predict'' is the path from
+\texttt{pred\_pc} to \texttt{pred\_taken}, which CVA6 uses
+in the fetch cycle.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Config
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Bits
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Flip-flops
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Area (\textmu{}m²)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+vs gshare
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Predict (ps)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Worst path (ps)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Max clock (GHz)
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+gshare 256 & 520 & 520 & 351.5 & --- & 435 & 585 & 1.71 \\
+fgshare 256 & 520 & 520 & 368.4 & +4.8 \% & 461 & 587 &
+1.70 \\
+nh 256 & 520 & 520 & 370.6 & +5.4 \% & 704 & 756 & 1.32 \\
+gshare 1K & 2,058 & 2,058 & 1,375.3 & --- & 576 & 741 &
+1.35 \\
+fgshare 1K & 2,058 & 2,058 & 1,378.7 & +0.3 \% & 554 & 700 &
+1.43 \\
+nh 1K & 2,058 & 2,058 & 1,383.6 & +0.6 \% & 941 & 984 &
+1.02 \\
+gshare 4K & 8,204 & 8,204 & 5,531.1 & --- & 623 & 865 &
+1.16 \\
+fgshare 4K & 8,204 & 8,204 & 5,516.6 & $-$0.3 \% & 741 & 838 &
+1.19 \\
+nh 4K & 8,204 & 8,204 & 5,517.7 & $-$0.2 \% & 1,110 & 1,149 &
+0.87 \\
+\end{longtable}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{The flip-flop count equals the storage budget} in
+  every configuration, so the storage matching of §4 holds
+  in the gates.
+\item
+  \textbf{Area:} the filter costs $-$0.3 \% to +4.8 \% at
+  equal storage, as in the generic Yosys flow (§12.3);
+  flip-flops are 41--44 \% of the area.
+\item
+  \textbf{Timing:} fgshare's worst path is within 6 \% of
+  gshare's, and its predict path ranges from 4 \% shorter to
+  19 \% longer (4 K). \textbf{nh is 29--33 \% slower}
+  (predict path 62--78 \% longer), confirming in picoseconds
+  the logic-depth cost of §13.2.
+\end{itemize}
+
+A Cadence Genus $\rightarrow$ Innovus $\rightarrow$ GDS flow for the same
+configurations (\texttt{src/cva6/pd/run\_pd.sh}) adds wires,
+clock tree and placement. It is written and dry-run tested
+but has not been run with the real tools (§15).
 
 \subsection{14. Anomalies and open
 questions}\label{anomalies-and-open-questions}
@@ -1796,8 +1884,10 @@ questions}\label{anomalies-and-open-questions}
   small tables); one branch in flight in the standalone
   testbench (the CVA6 runs exercise many in flight); Yosys
   depth is not timing. The Genus/Innovus flow for ASAP7 is
-  written but has not been run, so there are no timing, area
-  or power numbers from a standard-cell library.
+  written but has not been run. The ASAP7 numbers of §13.4
+  come from Yosys/ABC and a simple timing script without
+  wires, so they are optimistic, and there are no power
+  numbers.
 \item
   \textbf{CVA6 scope.} Bare-metal runs of the same kernels
   on one in-order core configuration; only the direction
@@ -1987,9 +2077,10 @@ frontend/perf-counter changes, branch queue, bare-metal
 runtime, sweep runner, parser and plots; found and fixed the
 two-port depth problem; ran the 120-run sweep &
 \emph{TODO} \\
-Physical design & Wrote the ASAP7 Genus/Innovus scripts and
-the results collector; dry-run tested them with stub tools &
-\emph{TODO: ran them on the ECSE server?} \\
+Physical design & Wrote the ASAP7 Genus/Innovus scripts
+(dry-run tested with stub tools), the Yosys ASAP7 script and
+the timing script \texttt{sta.py}; ran the 9 syntheses &
+\emph{TODO: ran the Cadence flow on the ECSE server?} \\
 Writing & Drafted this report, the README and the lab notes
 & \emph{TODO: reviewed and edited} \\
 \end{longtable}

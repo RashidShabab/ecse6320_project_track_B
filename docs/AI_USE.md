@@ -24,7 +24,8 @@ Claude (Anthropic), used as a coding and writing assistant inside the project fo
   runtime, the sweep runner, parser and plots; found the two-port logic-depth problem in
   synthesis and wrote the equivalence test for the fix. _TODO: what you checked or changed._
 - **Physical design (`src/cva6/pd/`).** Claude wrote the ASAP7 Genus/Innovus scripts and the
-  results collector, tested only with stub tools. _TODO: whether you ran them, and what you fixed._
+  results collector (tested only with stub tools), and the Yosys ASAP7 flow and timing script
+  (`yosys_asap7.sh`, `sta.py`, `yosys_summary.py`), which it ran for all 9 configurations. _TODO: whether you ran them, and what you fixed._
 - **Documents.** Claude drafted this README, this note and the report.
 - _TODO: earlier work (workloads, config, validation runs, NOTES.md): which parts did AI
   help with?_
