@@ -1,0 +1,898 @@
+<style>
+@media print {
+  h1, h2, h3 { break-after: avoid; page-break-after: avoid; }
+  h2 + p, h3 + p { break-after: avoid; page-break-after: avoid; }
+  p:has(+ table) { break-after: avoid; page-break-after: avoid; }
+  table { break-inside: avoid; page-break-inside: avoid; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
+  img, .figure-caption { break-inside: avoid; }
+  p:has(> img) { break-after: avoid; }
+}
+.cover-page { text-align: center; padding-top: 1.2in; min-height: 8in; break-after: page; page-break-after: always; }
+.figure-caption { text-align: center; font-style: italic; }
+</style>
+
+<div class="cover-page" align="center">
+
+<h2>ECSE 6320</h2>
+<p>Advanced Computer Systems</p>
+<br><br>
+<h1>Track B: Filtering Biased Branches out of gshare</h1>
+<p>A storage-matched study in gem5 (RISC-V), with an RTL implementation in the CVA6 core</p>
+<br><br>
+<p>Submitted by Rashid Shabab</p>
+
+</div>
+
+## Table of contents
+
+1. [Introduction](#1-introduction)
+2. [Grading rubric coverage](#2-grading-rubric-coverage)
+3. [Related work and the gap](#3-related-work-and-the-gap)
+4. [Problem definition and design](#4-problem-definition-and-design)
+5. [Methodology](#5-methodology)
+6. [Validation and comparison of existing predictors](#6-validation-and-comparison-of-existing-predictors)
+7. [Table size: diminishing returns](#7-table-size-diminishing-returns)
+8. [Misprediction penalty: pipeline depth and window size](#8-misprediction-penalty-pipeline-depth-and-window-size)
+9. [Filtered gshare vs. gshare at equal storage](#9-filtered-gshare-vs-gshare-at-equal-storage)
+10. [History length](#10-history-length)
+11. [Are the changes caused by branches?](#11-are-the-changes-caused-by-branches)
+12. [RTL implementation](#12-rtl-implementation)
+13. [Filtered gshare in the CVA6 core](#13-filtered-gshare-in-the-cva6-core)
+14. [Anomalies and open questions](#14-anomalies-and-open-questions)
+15. [Limitations](#15-limitations)
+16. [Next steps](#16-next-steps)
+17. [Reproducibility](#17-reproducibility)
+18. [Conclusion and lessons learned](#18-conclusion-and-lessons-learned)
+19. [AI-use note](#19-ai-use-note)
+20. [References](#20-references)
+
+## 1. Introduction
+
+A gshare predictor indexes one table of 2-bit counters with the branch address XOR the global history. Every
+conditional branch trains that table, including the many branches that almost always go the same way. Those easy
+branches occupy entries and alias with the hard, history-dependent branches, and the damage should grow as the table
+shrinks. This project asks: **with the total predictor storage held fixed, does it pay to spend part of it on a small
+per-PC bias filter, so that strongly biased branches stop training the gshare table?**
+
+I ported gem5's gshare to the gem5 v26 predictor interface (upstream's version can no longer be attached to a CPU),
+added a new predictor, `FilteredGshareBP`, and compared the two at four equal storage budgets on 13 RISC-V
+microbenchmark variants, each with a predicted outcome written down before it ran. Around that main experiment I
+validated the setup against theory, compared nine existing gem5 predictors, swept table size, history length,
+pipeline depth and ROB size, and built the predictor in SystemVerilog, checked it against the gem5 model and
+synthesized it with Yosys. Finally I built the predictor into the frontend of CVA6, an open-source RV64GC core,
+and ran the same workloads on its cycle-accurate RTL model. In all, 908 gem5 runs and 120 CVA6 runs; every run's
+output checksum matches QEMU.
+
+| Question | Result | Setting |
+|---|---|---|
+| Does the filter help at equal storage? | **No.** Mean conditional MPKI 24.78 / 21.59 / 25.51 / 20.85 vs gshare 22.07 / 21.43 / 20.90 / 20.02; IPC 1–5 % lower | 520 bits – 32 Kbit, 13 workloads |
+| Keep filtered branches out of the history too? | **No.** 23.84 / 25.81 / 25.73 / 21.71 MPKI; IPC up to 6 % lower | Same budgets |
+| Where the filter does what it should | `interp` at 520 bits: 5.0 → 0.2 MPKI (aliasing removed) | Smallest budget |
+| Where it fails | Loops with long trip counts: exactly 2 misses per period instead of 1 | Every budget |
+| Best use of the same bits | A larger gshare; better still, a tournament predictor (18.0–19.0 MPKI at every size) | `size` sweep |
+| Cost of one misprediction | ~9 cycles on the baseline core; **+1.00 cycle per extra front-end stage** | `compare`, `penalty` |
+| Hardware cost of the filter | At equal storage within ~1 % of gshare in cells and LUTs, but 8–14 logic levels deeper on a 7-series FPGA | Yosys 0.71 |
+| Does it hold in a real core? | **Yes, same result.** On CVA6, mean MPKI 26.1 / 22.5 / 28.4 vs gshare 21.7 / 21.6 / 21.4; IPC 1.5–2.9 % lower; gem5 and CVA6 agree at r = 0.986 | CVA6 RTL, 3 budgets, 12 workloads |
+
+These were the main findings:
+
+- **The filter does not pay for itself on these workloads.** At every budget the storage-matched filtered gshare has
+  more mispredictions than a plain gshare of the same size. The one case it was designed for, two branches aliasing in
+  a tiny table (`interp` at 256 counters), it fixes completely.
+- **Filtering a branch throws away its correlation.** In the loop workloads, all extra misses are made by the filter
+  itself: it takes over the loop-exit branch and the wrap-around branch, both 15/16 biased, and mispredicts each once
+  per period. gshare had predicted the wrap-around branch perfectly from the global history. A run-length filter
+  cannot tell "biased" from "biased and correlated".
+- **Capacity aliasing hardly exists in microbenchmarks.** Bimodal MPKI does not change at all between 0.1 and 16 KB,
+  and the other predictors gain 1–2 MPKI over a 64–256× storage range. With little aliasing to remove, halving the
+  gshare table to pay for the filter costs more than the filter gains.
+- **History length matters more than filtering.** gshare's best history for `correlated` is 2 bits (87.0 MPKI,
+  matching TAGE) against 99.4 at the default 11 bits.
+- **Every misprediction costs one extra cycle per added front-end stage**, measured at 0.97–1.01 on every
+  branch-bound workload. A deeper pipeline makes the filter's extra misses more expensive, not less.
+- **The result carries over to real hardware.** Inside the CVA6 core (in-order, two predictions per cycle) the
+  filter loses for the same two reasons, and the two simulators agree closely on every predictor and workload.
+  Building it there also showed a hardware cost gem5 cannot: a second prediction port nearly doubled the logic depth
+  until the second slot's history was decoupled.
+
+## 2. Grading rubric coverage
+
+| Category (points) | Criteria | Where | Evidence |
+|----------------|---------------|-------|------------------------------------------------|
+| Literature / context review (20) | Relevant prior work; clear gap | §3 | Two-level and hybrid predictors, interference-reduction work (agree, bi-mode, skewed), the original PHT-update filter (Chang, Evers & Patt 1996), bias-free history and bias-based filtering, TAGE-SC-L; the gap: no storage-matched re-evaluation of update filtering against modern baselines, and no working gshare in gem5 v26 |
+| Problem definition and design clarity (40) | Question, scope, assumptions, baseline, approach | §4, §5 | One question; storage-matching rule with exact bit counts; baselines (bimodal, gshare, tournament, bi-mode) and upper reference (TAGE-SC-L 64KB); design of the filter and of the out-of-history variant; pre-experiment hypotheses (§5.6) |
+| Implementation / model / RTL rigor (45) | Credible model with correctness checks | §5.2, §5.5, §6, §12, §13 | gshare port validated against theory; `filter_size=0` equals gshare in unit tests and on all 13 gem5 workloads; unit tests with injected wrong-path branches under ASan/UBSan; checksums vs QEMU on all 908 runs; two flawed workloads found and fixed; RTL matched against the gem5 C++ model (48/48, plus 44/44 with wrong-path injection), 10/10 injected bugs caught, Yosys synthesis; integrated into the CVA6 core (88/88 golden vectors, equivalence test of the two-port design, 0 desyncs and QEMU checksums on all 120 runs). Gap: Genus/Innovus flow written for ASAP7 but not run |
+| Quantitative analysis and insight (45) | Metrics, sensitivity, interpretation | §6–§11 | MPKI, accuracy, IPC, storage bits, filter internals, wrong-path lookups; sweeps of budget, filter size, confidence bits, history length, table size, depth, ROB; a mechanism for every loss; branch-vs-memory separation (r = 0.99 between Δcycles and Δmispredictions, L2 misses unchanged) |
+| Reproducibility and AI use (20) | GitHub, scripts, data, README, AI note | §17, §19 | One `make` target per step; resumable experiment runner; per-run CSVs and figures in the repository; environment snapshot; AI-use note with errors found |
+| Presentation and report quality (30) | Figures, narrative, limitations, lessons | All, §14–§16, §18 | 11 figures, a datapath diagram and an experiment timeline (all plots in `figures/`); hypothesis and outcome per experiment; open anomalies; limitations; next steps; lessons learned |
+
+## 3. Related work and the gap
+
+**Two-level and hybrid prediction.** Smith's 2-bit counters [1] predict each branch from its own past. Yeh and Patt's
+two-level adaptive predictors [2] index a pattern history table (PHT) with recent outcomes. McFarling's gshare [3]
+XORs the global history with the branch address so one table serves many (branch, history) pairs, and his
+tournament predictor combines a local and a global component with a chooser.
+
+**Interference.** Sharing one table means unrelated branches alias. Most of the later work attacks this. Branch
+classification [4] assigns branch classes to the predictor that suits them. The agree predictor [5] stores whether a
+branch agrees with its bias, so two aliased biased branches no longer fight. Bi-mode [6] splits the PHT into a
+taken-biased and a not-taken-biased half with a bimodal chooser. The skewed predictor [7] uses several differently
+hashed banks and a majority vote.
+
+**Filtering the update.** The closest prior work is Chang, Evers and Patt [8]. They detect easily predictable branches
+dynamically and stop them from updating the PHT, and report removing up to 30 % of mispredictions on `gcc` from
+SPEC 95. My `FilteredGshareBP` is the same idea: a per-branch run-length detector that, once confident, predicts the
+branch itself and stops it from training gshare. Two later papers go further in the same direction. Loh and Jiménez's
+bias-based filtering [9] uses a perceptron's bias weight to skip updates for strongly biased branches, mainly to save
+power. The bias-free predictor of Gope and Lipasti [10] keeps biased branches out of the global history altogether,
+so a fixed history length reaches further back; my `filtered_in_history=False` option is a small-scale version of
+that idea.
+
+**State of the art.** TAGE [11] uses several tagged tables indexed with geometrically growing history lengths;
+TAGE-SC-L [12] adds a statistical corrector and a loop predictor and won the 2016 branch-prediction championship. The
+multiperspective perceptron [13] combines many feature tables. Current research still finds that the remaining
+mispredictions come from a few hard branches and from capacity on server workloads with very large branch footprints
+[14], and still uses update suppression as a tool [15].
+
+**The gap.** Update filtering was proposed when the baseline was a small gshare or two-level predictor evaluated
+with mispredictions alone, and its benefit was measured on benchmarks with thousands of static branches. Two
+questions are open for a student-scale study. First, at a **strictly equal storage budget**, counting the filter's own
+bits against it, does filtering beat simply spending those bits on a bigger table? Second, which branch behaviours does
+it break? On the tool side, gem5 v26 ships bimodal, tournament, bi-mode, TAGE-family and perceptron predictors, but its
+gshare still uses the old interface and cannot be attached to a CPU, and there is no filtered variant.
+
+## 4. Problem definition and design
+
+### 4.1 Question, scope and assumptions
+
+- **Question.** At a fixed number of predictor bits, does a gshare with a per-PC bias filter have fewer conditional
+  mispredictions and a higher IPC than a plain gshare?
+- **Scope.** Conditional direction prediction only. The BTB, return-address stack and indirect predictor are the same
+  in every configuration, and storage counts only the conditional predictor.
+- **Assumptions.** One out-of-order RISC-V core in gem5 syscall-emulation mode; kernels measured in a region of
+  interest without OS effects; predictor storage as a cost proxy (§12 adds a gate-level estimate).
+- **Baselines.** gshare at the same storage (the strawman the filter must beat), bimodal (no history), tournament and
+  bi-mode (classic interference fixes). **Upper reference:** TAGE-SC-L 64KB. There is no oracle predictor in gem5; the
+  `sorted` and short-period `pattern` workloads act as near-oracle cases where every history-based predictor should reach
+  ~0 MPKI.
+
+### 4.2 FilteredGshareBP
+
+![FilteredGshareBP datapath](../figures/fgshare_datapath.png)
+
+<p class="figure-caption">Figure 1. FilteredGshareBP datapath (the same structure is built in the RTL, §12).</p>
+
+Each **filter entry**, indexed by PC, holds the branch's last outcome and a run-length counter of `filter_conf_bits`
+bits (default 3). The counter counts repeats of the last outcome and resets to zero when the direction changes.
+
+- **Predict.** If the counter is saturated (7 repeats in a row), the filter predicts the last outcome and the branch
+  is *filtered*. Otherwise gshare predicts as usual.
+- **Update at commit.** The filter entry always updates. gshare is trained only if the branch was not filtered, or if it
+  was filtered and the filter was wrong (so gshare is ready when the filter lets go).
+- **History.** By default every branch shifts into the global history, as in gshare. With
+  `filtered_in_history=False` (the **nh** variant), filtered branches are kept out of it.
+- **Speculation.** Like gem5's gshare, the history is updated speculatively at predict time and repaired on a squash
+  from the per-branch history record; filter and table updates happen only at commit.
+
+**Storage matching.** Storage = gshare counters × 2 + filter entries × (1 + conf bits) + history bits. A filtered
+gshare with N/2 counters and N/4 filter entries uses exactly the bits of a gshare with N counters
+(N/2 × 2 + N/4 × 4 = 2N), and gets the same history length (log₂ N). The four budgets:
+
+| Budget name | gshare | Filtered gshare | Bits (both) |
+|---|---|---|---|
+| 256 | 256 counters, 8-bit history | 128 counters + 64 filter entries, 8-bit history | 520 |
+| 1,024 | 1,024, 10 bits | 512 + 256, 10 bits | 2,058 |
+| 4,096 | 4,096, 12 bits | 2,048 + 1,024, 12 bits | 8,204 |
+| 16,384 | 16,384, 14 bits | 8,192 + 4,096, 14 bits | 32,782 |
+
+The bit counts come from each run's `config.ini`, not from the formula, and are identical within each pair.
+
+**Why a run-length counter and not a bias counter?** A 2-bit saturating counter also "is confident" about a branch that
+is 75 % biased. The run-length counter only filters a branch that has just gone the same way 7 times in a row, and
+drops it the moment it changes direction, which is cheaper to get wrong. This choice is revisited in §9.3.
+
+## 5. Methodology
+
+### 5.1 Environment and simulated system
+
+| Item | Value |
+|---|---|
+| Simulator | gem5 v26.0 stable (commit 9d36889) + 2 project patches, `build/RISCV/gem5.opt` |
+| Simulated core | RISC-V O3 (gem5 standard library `SimpleProcessor`), 3 GHz, ROB 192, default widths; SE mode, 1 core |
+| Simulated memory | 32 KiB L1I, 32 KiB L1D, 512 KiB private L2, dual-channel DDR4-2400 |
+| Branch unit | gem5 defaults for BTB, RAS and indirect predictor; `instShiftAmt = 1` (rv64gc has 2-byte instructions) |
+| Workload toolchain | Bootlin glibc toolchain (GCC 15.3), `-O2 -march=rv64gc -static`; QEMU 10.2.1 for reference outputs |
+| Host | Intel Core Ultra 7 265H, 16 cores, 32 GB, Ubuntu 26.04 on WSL2; runs 14 at a time |
+| RTL tools | Icarus Verilog 12.0, Verilator 5.032, Yosys 0.71 |
+
+Full snapshot: `env/system_info_20261207_1651.txt`.
+
+### 5.2 gem5 changes (exactly what changed)
+
+1. **gshare port** (`src/gem5/patches/0001-gshare-port.patch`). gem5 v26's `GshareBP` still derived from the old
+   `BPredUnit` interface and could not be used as `conditionalBranchPred`. The patch re-bases it on
+   `ConditionalPredictor` (lookup, history update, squash and commit-time update) without changing its algorithm.
+2. **FilteredGshareBP** (patch 0002). A new SimObject in its own files
+   (`filtered_gshare.{hh,cc}`), so the ported gshare stays untouched. Parameters: `global_predictor_size`,
+   `global_history_bits`, `filter_size` (0 disables the filter), `filter_conf_bits`, `filtered_in_history`. It adds
+   statistics for the filtered fraction, filter and gshare mispredictions, and gshare updates.
+3. **Config** (`src/gem5/bp_se.py`). Picks the predictor and size, the ROB size and an extra decode-to-rename delay
+   for the penalty sweep. gem5's `LocalBP` takes its size in bits while tournament and bi-mode take counters; the
+   config converts so `--entries` always counts 2-bit counters.
+
+### 5.3 Workloads and predicted outcomes
+
+Seven C kernels, 13 variants. Each isolates one branch behaviour and has a prediction written before it was run.
+
+| Variant | Branch behaviour | Predicted outcome |
+|---|---|---|
+| `sorted` | One data branch over sorted data: flips once | ~0 MPKI for every predictor |
+| `random` | Same branch, coin-flip data | ~50 % on that branch for every predictor; nothing helps |
+| `biased` | Same branch, 90 % taken at random | A 2-bit counter gets ~90 %; history adds little; filter target |
+| `correlated` | Two random branches and their XOR | Bimodal misses 3 of 6 per iteration, global history 2 of 6: ratio 1.5 |
+| `pattern4`…`pattern64` | Loop exit of period P (P−1 taken, 1 not taken) | Fails once per period when P exceeds the usable history |
+| `interp` | Switch-based bytecode interpreter | Indirect jumps plus mixed conditionals |
+| `sort` | Merge/insertion sort on random data | Hard, data-dependent compares |
+| `bfs` | Breadth-first search on a random graph | Irregular branches mixed with cache misses |
+| `ptrchase` | Linked-list walk larger than L2 | Control case: memory-bound, branches predictable; predictor must not matter |
+
+### 5.4 Metrics and region of interest
+
+Workloads built for gem5 call `m5 reset_stats` before the kernel and `m5 dump_stats` after it, and the parser uses
+that first dump only. Conditional MPKI and accuracy come from committed branches (`committed_0::DirectCond`,
+`mispredicted_0::DirectCond`); lookups per committed branch is a wrong-path proxy; L1 and L2 miss counts separate
+branch effects from memory effects; `storage_bits` is read from `config.ini`. Every gem5 run prints the kernel's
+checksum, which the parser compares with the QEMU run of the same variant. All 908 runs match.
+
+gem5 is deterministic, so each configuration ran once; repeating a run gives identical statistics. Variability enters
+through the workloads instead, which is why each experiment covers 13 variants.
+
+### 5.5 Correctness checks of the new predictor
+
+- **Reduction to gshare.** With `filter_size = 0` the filtered predictor must be the ported gshare. A standalone unit
+  test compares it with a separate re-implementation of gshare on 2 sizes × 3 history lengths × 3 traces, and in gem5
+  the `filter` experiment's `filter_size = 0` runs reproduce the `compare` gshare runs exactly (mispredictions and
+  cycles) on all 13 workloads.
+- **Speculation.** Unit tests inject wrong-path predictions and squashes between real branches; the committed
+  mispredictions must not change. They don't, for both history options. The tests run under AddressSanitizer and
+  UndefinedBehaviorSanitizer.
+- **Mechanism.** On a synthetic trace of 40 branches that are 99 % biased plus the XOR triple, the filter cuts gshare's
+  misses from 88.7 K to 38.2 K at 256 counters, 58.4 K to 33.8 K at 1 K and 32.4 K to 30.7 K at 4 K. So the design does
+  what it is meant to do when there *is* aliasing pressure, and the benefit shrinks as the table grows.
+
+### 5.6 Pre-experiment hypotheses
+
+Written in the proposal (`docs/PROPOSAL.md`) before the runs.
+
+| Experiment | Hypothesis | Outcome |
+|---|---|---|
+| `compare` | Bimodal fails `correlated`; all fail `random`; the pattern limit sits where the history length says | Supported (§6), except plain TAGE at P = 4 |
+| `size` | Diminishing returns as tables grow | Supported, but returns vanish almost immediately (§7) |
+| `penalty` | Mispredictions cost more with a deeper front end and a bigger window | Depth: supported (§8). Window: no interaction (§8) |
+| `filter` | Filtering helps at small tables on mixes of biased and correlated branches and fades at large tables; it does not help `random` | Mostly not supported: worse on average at every budget; helps only `interp` at the smallest budget and `correlated` at two budgets (§9) |
+| `hist` | A long history dilutes short correlations | Supported (§10) |
+
+## 6. Validation and comparison of existing predictors
+
+Nine gem5 predictors at their default sizes, 13 workloads (`compare`, 117 runs). These sizes are not storage-matched
+(4 to 512 Kbit); that comes in §7 and §9.
+
+![Conditional MPKI heatmap](../figures/compare_cond_mpki.png)
+
+<p class="figure-caption">Figure 2. Conditional MPKI of nine gem5 predictors at default sizes (storage in brackets).</p>
+
+| Predictor | Kbit | random | biased | corr. | pat4 | pat8 | pat16 | pat64 | sort | bfs | Mean | IPC |
+|-------------|----|----|----|----|----|----|----|----|----|----|----|----|
+| bimodal | 4 | 76.9 | 16.0 | 130.6 | 52.6 | 25.6 | 12.7 | 3.1 | 38.9 | 19.4 | 29.42 | 1.276 |
+| gshare | 4 | 77.4 | 16.0 | 99.4 | 0.0 | 12.8 | 6.3 | 1.6 | 39.1 | 21.5 | 21.35 | 1.436 |
+| bi-mode | 48 | 77.4 | 16.1 | 92.6 | 0.0 | 12.8 | 6.3 | 1.6 | 38.2 | 20.5 | 20.68 | 1.447 |
+| tournament | 58 | 77.2 | 16.1 | 88.9 | 0.0 | 0.0 | 6.3 | 1.6 | 38.1 | 13.3 | 18.83 | 1.491 |
+| MPP-8K | 66 | 76.9 | 14.8 | 106.7 | 52.6 | 12.9 | 12.7 | 3.1 | 38.2 | 19.8 | 26.50 | 1.317 |
+| TAGE | – | 77.3 | 15.0 | 87.2 | 26.3 | 0.0 | 0.0 | 1.6 | 37.1 | 8.9 | 19.50 | 1.470 |
+| L-TAGE | – | 77.0 | 14.9 | 87.2 | 0.0 | 0.0 | 0.0 | 0.0 | 37.0 | 8.8 | 17.32 | 1.542 |
+| TSL-8K | 64 | 77.0 | 14.6 | 86.8 | 0.0 | 0.0 | 0.0 | 0.0 | 36.8 | 7.7 | 17.14 | 1.546 |
+| TSL-64K | 512 | 76.9 | 14.6 | 87.0 | 0.0 | 0.0 | 0.0 | 0.0 | 36.3 | 8.1 | 17.15 | 1.547 |
+
+*Conditional MPKI; IPC is the geometric mean over all 13 workloads. TSL = TAGE-SC-L; corr. = `correlated`; pat = `pattern`.
+`sorted`, `ptrchase` and `interp` are ≤ 0.3 MPKI for all predictors; `pattern32` follows `pattern16`. TAGE and L-TAGE
+have no stated budget in gem5.*
+
+**The predictions hold.**
+
+- **`random` is flat** (76.9–77.4 MPKI): nothing predicts a coin flip.
+- **`correlated` separates history from no history by exactly the predicted ratio.** Each iteration has two random
+  branches (each missed half the time) and their XOR, which a global-history predictor can learn. Bimodal should miss
+  3 of the 6 outcomes per two iterations and a global predictor 2: measured 130.6 / 87.0 = 1.50.
+- **The pattern limit sits where the history length says.** Each loop iteration contains three conditional branches,
+  so a period-P exit needs about 3P bits of global history or P bits of local history. Tournament (11-bit local history)
+  fails from P = 16; bi-mode (~13-bit global) from P = 8; TAGE (up to 130 bits) only at P = 64; L-TAGE and TAGE-SC-L,
+  which have a loop predictor, never. The one exception is plain TAGE at P = 4 (§14).
+- **The ported gshare behaves like an 11-bit global predictor:** P = 4 is perfect (3P = 12 ≈ 11 bits) and from P = 8
+  it misses exactly once per period.
+- **Predictor sophistication buys IPC where branches are hard and learnable.** From bimodal to TAGE-SC-L the geometric
+  mean IPC rises 21 %; 96 % of that gain (in log terms) comes from `correlated`, the pattern workloads and `bfs`, and
+  none from `random`, `sorted` or `ptrchase`.
+
+**Two workloads were wrong at first, and the predictions caught both.** The first `random` made 20 passes over the
+same 32 K-element array; TAGE-SC-L learned the sequence and scored 53 MPKI on what should be a coin flip. It now makes
+one pass over 256 K elements. The first `correlated` scored ~111 MPKI on every predictor including bimodal: GCC had
+threaded the jumps and deleted the XOR branch. The branch is now hidden behind an empty `asm` with an input-output
+operand, and the disassembly shows three separate branches.
+
+## 7. Table size: diminishing returns
+
+Bimodal, gshare, tournament and bi-mode at 256 to 64 K entries (`size`, 260 runs). Since `entries` means different
+things for different predictors, the comparison is by storage.
+
+![Predictors vs storage](../figures/size_summary.png)
+
+<p class="figure-caption">Figure 3. Mean conditional MPKI and geomean IPC vs predictor storage, 13 workloads.</p>
+
+| Storage | bimodal | gshare | bi-mode | tournament |
+|---|---|---|---|---|
+| ~0.1–0.3 KB | 29.42 | 22.07 / 21.43 | – | – |
+| ~1 KB | 29.42 | 20.90 | 20.42 (0.8 KB) | **19.01** (0.8 KB) |
+| ~3–4 KB | 29.42 | 20.02 | 20.47 (3 KB) | **18.82** (3.5 KB) |
+| ~12–16 KB | 29.42 | 19.85 | 19.90 (12 KB) | **18.53** (15 KB) |
+| 48–272 KB | – | – | 19.76–19.84 | **18.02** (272 KB) |
+
+- **Returns diminish almost at once.** Bimodal does not change at all from 0.1 to 16 KB, and the others gain 1–2 MPKI
+  over a 64–256× range. These kernels have tens of static branches, so even the smallest table rarely aliases. Most of
+  the remaining mean is irreducible here: `random` ~77, `correlated` 87–130, `sort` ~38, `biased` 16 MPKI.
+- **Tournament is best at every storage point**, 1.3–1.9 MPKI below gshare, because its local history learns `pattern8`
+  (0.0 vs 12.8 for gshare and bi-mode at every size).
+- **The only capacity effect is `bfs`:** gshare drops from 20.7 to 10.5 MPKI between 1 and 4 KB, the others at ~12 KB.
+- **The smallest gshare aliases on `interp`** (5.0 vs 0.2 MPKI), which alone lowers its mean IPC from 2.39 to 2.30.
+  This is the effect the bias filter targets, and §9 shows it removes it.
+
+## 8. Misprediction penalty: pipeline depth and window size
+
+Bimodal (weak) and TAGE-SC-L 64KB (strong) with 0, 4, 8 and 16 extra decode-to-rename cycles, and with 64 to 512 ROB
+entries (`penalty`, 208 runs).
+
+![IPC vs extra front-end cycles](../figures/penalty_depth.png)
+
+<p class="figure-caption">Figure 4. IPC vs extra front-end cycles, bimodal vs TAGE-SC-L 64KB.</p>
+
+| Configuration | Bimodal geomean IPC | TAGE-SC-L geomean IPC | TAGE-SC-L / bimodal |
+|---|---|---|---|
+| +0 cycles | 1.276 | 1.547 | 1.21× |
+| +4 | 1.134 | 1.441 | 1.27× |
+| +8 | 1.018 | 1.360 | 1.34× |
+| +16 | 0.868 | 1.242 | **1.43×** |
+| ROB 64 | 1.192 | 1.439 | 1.21× |
+| ROB 128 | 1.269 | 1.543 | 1.22× |
+| ROB 256 / 512 | 1.277 | 1.547 | 1.21× |
+
+**Each extra stage costs exactly one cycle per misprediction.** For each workload I computed the increase in cycles
+per instruction per added stage and divided it by mispredictions per instruction. The result is 0.97–1.01 cycles on
+every branch-bound workload, for both predictors; `bfs` is lower (0.87–0.92), plausibly because part of its penalty
+overlaps cache misses. MPKI does not change with depth (bimodal 29.42 and TAGE-SC-L 17.15 throughout), so the whole
+IPC loss is the longer refill. As a result the value of a better predictor grows with depth: TAGE-SC-L's lead rises
+from 21 % to 43 %, and at +16 cycles bimodal loses 50–58 % of its IPC on `pattern4`, `correlated` and `random`.
+Workloads without mispredictions (`sorted`, `ptrchase`) change by at most 0.1 %.
+
+![IPC vs ROB entries](../figures/penalty_rob.png)
+
+<p class="figure-caption">Figure 5. IPC vs ROB entries.</p>
+
+**The window does not interact with prediction here.** 128 entries are already enough and 512 add nothing. Shrinking
+to 64 entries costs `bfs` 33 %, `interp` 26 %, `sorted` 10 % and `biased` 8 %, equally for both predictors, so the
+TAGE-SC-L / bimodal ratio stays at 1.21. That loss is memory-level and instruction-level parallelism, not branch
+behaviour. The hypothesis that a larger window raises the cost of a misprediction is not supported on these kernels,
+whose dependence chains are short or memory-bound.
+
+**For the filter, this means** its extra mispredictions (§9) cost about 9 cycles each on the baseline core and one more
+cycle for each stage a deeper design adds.
+
+## 9. Filtered gshare vs. gshare at equal storage
+
+The main experiment (`filter`, 260 runs): gshare, filtered gshare (**fg**) and filtered gshare with filtered branches
+kept out of the history (**nh**) at the four budgets of §4.2, plus filter-size and confidence sweeps at the 1,024
+budget.
+
+### 9.1 Headline
+
+![Filter summary](../figures/filter_summary.png)
+
+<p class="figure-caption">Figure 6. Mean conditional MPKI and geomean IPC relative to gshare, at equal storage.</p>
+
+| Budget | Bits | gshare | fg | nh | IPC fg / gshare | IPC nh / gshare |
+|---|---|---|---|---|---|---|
+| 256 | 520 | **22.07** | 24.78 | 23.84 | 0.983 | 0.985 |
+| 1,024 | 2,058 | **21.43** | 21.59 | 25.81 | 0.988 | 0.946 |
+| 4,096 | 8,204 | **20.90** | 25.51 | 25.73 | 0.947 | 0.942 |
+| 16,384 | 32,782 | **20.02** | 20.85 | 21.71 | 0.974 | 0.981 |
+
+**The filter loses at every budget**, by 0.2 to 4.6 MPKI on average and by 1–5 % IPC. The nh variant also loses
+everywhere. The hypothesis was that the gain is largest at small budgets and fades at large ones; instead there is no
+gain to fade.
+
+### 9.2 Per workload
+
+![MPKI change vs gshare](../figures/filter_delta.png)
+
+<p class="figure-caption">Figure 7. Per-workload MPKI change against gshare at equal storage (blue = better, red = worse).</p>
+
+| Workload | 256: g / fg / nh | 1,024 | 4,096 | 16,384 |
+|---|---|---|---|---|
+| interp | 5.0 / **0.2** / **0.2** | 0.2 / 0.2 / 0.2 | 0.2 / 0.2 / 0.2 | 0.2 / 0.2 / 0.2 |
+| correlated | 103.1 / 131.2 / **97.0** | 100.6 / **90.1** / 130.5 | 94.9 / 130.9 / 130.1 | 93.8 / **88.6** / 91.8 |
+| bfs | 21.8 / 22.3 / 26.3 | 21.6 / 22.6 / **19.4** | 20.7 / 20.3 / **19.2** | 10.5 / 10.5 / 19.0 |
+| biased | 16.1 / 16.0 / 16.6 | 16.0 / 16.0 / 16.6 | 16.0 / 16.0 / 16.4 | 16.1 / 20.8 / 16.3 |
+| sort | 40.3 / 40.9 / 45.4 | 39.5 / 40.1 / 44.2 | 38.9 / 39.5 / 43.6 | 38.6 / 38.9 / 43.0 |
+| pattern8 | 12.8 / 12.8 / 25.6 | 12.8 / 12.8 / 25.6 | 12.8 / 25.6 / 25.6 | 12.8 / 12.8 / 12.8 |
+| pattern16 | 6.3 / 12.7 / 12.7 | 6.3 / 12.7 / 12.7 | 6.3 / 12.7 / 12.7 | 6.3 / 12.7 / 12.7 |
+| pattern32 | 3.1 / 6.3 / 6.3 | (same at every budget) | | |
+| random | 76.7 / 76.5 / 76.7 | 76.9 / 76.8 / 76.8 | 77.0 / 77.0 / 77.1 | 77.1 / 77.0 / 77.0 |
+
+*`sorted`, `pattern4` and `ptrchase` are 0.0 everywhere.*
+
+**Where it works: `interp` at the smallest budget.** gshare with 256 counters makes 206,898 mispredictions on
+`interp`; the filtered version makes 9,021 (−96 %). The filter takes over 98 % of `interp`'s conditional branches, so
+the gshare table, although half the size, is left to the few branches that need it. This is exactly the aliasing
+relief the design is for. At 1,024 counters and above gshare no longer aliases on `interp`, and the benefit disappears.
+
+**Neutral: `random` and `biased`.** The filter cannot help a coin flip, and for `biased` (90 % taken at random) runs of
+7 are common enough to filter half the branches but the filter and a 2-bit counter make the same mistakes.
+
+**Where it fails: loops with long trip counts.** `pattern16`, `pattern32` and `pattern64` exactly double their misses
+at every budget. §9.3 explains why.
+
+**Erratic: `correlated`.** At two budgets the filter helps (100.6 → 90.1, 93.8 → 88.6). At the other two it lands at
+~131 MPKI, which is the bimodal value: the XOR branch is not learned at all. The nh variant is erratic in the opposite
+pattern. §14 discusses this.
+
+### 9.3 Mechanism: filtering a biased branch throws away its correlation
+
+The predictor counts which component made each misprediction, which explains the loop failures exactly. In `pattern16`
+(1 M iterations, 62,500 periods) at the 1,024 budget:
+
+| | gshare | Filtered gshare |
+|---|---|---|
+| Conditional mispredictions | 62,516 | 125,008 |
+| … made by the filter | – | 125,001 |
+| … made by gshare | 62,516 | 10 |
+| Branches filtered | – | 54 % |
+
+That is exactly two misses per period, all by the filter. Each period has two biased branches: the pattern branch
+(15 taken, then 1 not taken) and the wrap-around branch `if (++k == p)` (15 not taken, then 1 taken). Both reach 7
+repeats and get filtered, and each is then mispredicted once per period when it flips. gshare missed only the pattern
+branch: once that branch's exit enters the global history, the wrap-around branch is predicted correctly from it.
+`pattern32` behaves the same (31,250 periods, 62,501 filter misses).
+
+So the filter's confidence measures **bias**, but what gshare needs to keep is **correlation**. A branch can be both:
+mostly one way, and perfectly predictable from the branches before it. Neither a run-length counter nor a 2-bit bias
+counter can tell the two apart; that would need the filter to compare its own accuracy with gshare's for the branch
+(as recent work does with a trial phase before suppressing updates [15]).
+
+Two smaller effects add to the loss:
+
+- **Re-entry costs.** When a filtered branch flips, it leaves the filter and gshare predicts it from an entry that was
+  not trained while it was filtered (gshare learns from the filter's mistakes only).
+- **Half-size table.** Every budget pays for the filter by halving the gshare table. Where there is no aliasing to
+  remove, as in most of these workloads (§7), that is pure cost: `bfs` and `sort` lose 0.3–1.0 MPKI at most budgets.
+
+### 9.4 Sensitivity: confidence bits and filter size
+
+![Filter sensitivity](../figures/filter_sensitivity.png)
+
+<p class="figure-caption">Figure 8. Mean MPKI vs storage for confidence bits 1–5 and filter sizes 32–256, at the 1,024 budget.</p>
+
+| Confidence bits | 1 | 2 | 3 (default) | 4 | 5 | gshare |
+|---|---|---|---|---|---|---|
+| Repeats before filtering | 1 | 3 | 7 | 15 | 31 | – |
+| Storage (bits) | 1,546 | 1,802 | 2,058 | 2,314 | 2,570 | 2,058 |
+| Mean MPKI | 24.55 | 23.46 | 21.59 | 21.13 | **20.95** | 21.43 |
+
+- **More confidence helps** because it filters fewer correlated branches: with 4 bits (15 repeats) `pattern16` is no
+  longer filtered and returns to gshare's 6.3 MPKI; with 5 bits `pattern32` does too. 4 and 5 bits beat gshare's mean,
+  but only by spending 256 and 512 more bits than the budget allows, so this is not a storage-matched win.
+- **Filter size does not matter**: 32, 64, 128 and 256 entries all give 21.59. These kernels have only tens of static
+  branches, so even 32 entries hold them all. A 32-entry filter needs 128 bits instead of 1,024; the bits saved could
+  buy a larger gshare table (not tested; §16).
+
+### 9.5 Keeping filtered branches out of the history (nh)
+
+The idea, close to bias-free prediction [10], is that biased branches add little information to the history, so
+leaving them out lets the same history bits reach further back. Here nh is worse than fg at three of four budgets
+(mean MPKI up to 4.2 higher). Two effects show in the data:
+
+- **It helps where long history pays:** `bfs` improves at 1,024 and 4,096 (21.6 → 19.4, 20.7 → 19.2), and the
+  unit-test loop trace improved from 12.5 K misses to 32.
+- **It hurts more often:** `sort` loses 4–5 MPKI at every budget and `pattern8` doubles at three budgets. When a
+  filtered branch flips and leaves the filter, gshare predicts it with a history that, for nh, no longer contains the
+  branches it correlates with. Whether a branch is in the history then depends on its recent run length, so the same
+  program path produces different histories at different times, which spreads one branch over more table entries.
+
+## 10. History length
+
+gshare with 2,048 counters and 1 to 24 history bits (`hist`, 63 runs). The 11-bit runs equal the `compare` gshare runs
+exactly.
+
+![MPKI vs history length](../figures/hist_mpki.png)
+
+<p class="figure-caption">Figure 9. gshare conditional MPKI vs history length (2,048 counters; default 11 bits).</p>
+
+| Workload | 1 | 2 | 4 | 6 | 8 | 11 | 14 | 18 | 24 |
+|---|---|---|---|---|---|---|---|---|---|
+| correlated | 130.6 | **87.0** | 113.1 | 114.3 | 103.1 | 99.4 | 100.3 | 101.1 | 135.0 |
+| bfs | 19.4 | 19.4 | 27.8 | 21.3 | 21.8 | 21.5 | **12.9** | 13.9 | 18.1 |
+| sort | 38.6 | **38.4** | 39.6 | 41.6 | 40.3 | 39.1 | 39.8 | 59.8 | 66.1 |
+| biased | **16.0** | 16.0 | 26.2 | 17.1 | 16.1 | 16.0 | 16.1 | 16.5 | 26.0 |
+| pattern8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 |
+
+- **Dilution.** `correlated`'s XOR branch depends on the two branches just before it. With 2 history bits gshare
+  learns it and reaches 87.0 MPKI, the TAGE value; every extra bit spreads the same branch over more entries that each
+  need training, and at 24 bits it is worse than bimodal. This is the problem TAGE's geometric history lengths solve.
+- **`bfs` wants a long history** (best at 14 bits, 12.9 vs 21.5 at the default), and `sort` degrades past 14 bits.
+- **gshare never learns `pattern8`** at any length up to 24. With the loop's other branches in each iteration the period
+  spans about 24 history bits, and folding a 24-bit history into an 11-bit index loses the information.
+- **Single-length spikes** (`biased` at 4 bits: 26.2; `bfs` at 4 bits: 27.8) with normal neighbours look like index
+  collisions for particular history values.
+
+**For the filter, this means** that the history length chosen for each budget (8–14 bits) is far from the best length
+for `correlated` (2) and `bfs` (14), and the choice of history length moves MPKI by more than filtering does.
+
+## 11. Are the changes caused by branches?
+
+The handout asks whether performance changes come from branch behaviour rather than cache or memory effects. Four
+checks say they do.
+
+1. **Cycles track mispredictions.** Across the 117 `compare` runs, the change in cycles relative to bimodal on the same
+   workload correlates with the change in conditional mispredictions with r = 0.9985, at a slope of 9.0 cycles per
+   misprediction. For filtered gshare against gshare (52 pairs) it is r = 0.994 at 8.75 cycles per misprediction (nh:
+   r = 0.990, 8.68). The slope is the baseline core's misprediction penalty, and §8 shows it grows by one cycle per
+   added stage.
+2. **Memory traffic does not change.** L2 misses are identical or nearly so across predictors: `ptrchase` 400,000 for
+   all nine, `bfs` 25,554–25,556, `sort` within 1.2 %, `correlated` 986 for gshare and filtered gshare. L1D misses differ
+   by at most 9 % (about 200 misses, in `correlated`), from wrong-path loads.
+3. **The memory-bound control does not move.** `ptrchase` has IPC 0.0145 with every predictor and every pipeline depth.
+4. **Wrong-path work follows the mispredictions.** Predictor lookups per committed branch are 2–12 % higher for the
+   filtered variants (e.g. 1.92 for gshare vs 2.15 for fg at the 4,096 budget), matching their extra mispredictions.
+
+The gem5 statistic for cycles lost to squashes was not usable (§15), so wrong-path cost is inferred from the slope and
+from lookups per branch rather than measured directly.
+
+## 12. RTL implementation
+
+### 12.1 Specification
+
+`src/rtl/src/filtered_gshare.sv` implements the same predictor, parameterized by gshare entries, filter entries,
+history bits, confidence bits and the history option. With `FILTER_ENTRIES = 0` it is a plain gshare, so baseline and
+proposal come from one source. It has three ports:
+
+| Port | Meaning |
+|---|---|
+| Predict (`pred_valid`, `pred_pc`) | Same-cycle combinational table read; the speculative history shifts at the clock edge |
+| Fix (`fix_valid`, `fix_meta`, `fix_taken`) | A mispredicted branch resolved: restore the history from its metadata and shift in the real outcome |
+| Update (`upd_valid`, `upd_meta`, `upd_taken`) | Commit: train the filter, and gshare if not filtered or the filter was wrong |
+
+`pred_meta` carries the branch's history, indices and filter decision (`HIST + log₂G + log₂F + 3` bits); it is the
+hardware form of gem5's per-branch history record and travels with the branch to fix and commit.
+
+### 12.2 Verification
+
+- **Golden vectors from the gem5 model itself.** `tb/gen_vectors.cc` links the same `filtered_gshare.cc` that runs in
+  gem5 and records the prediction for every committed branch on four traces (biased mix with an XOR triple, period-8
+  loop, 600 aliasing branches, random), 20,000 branches each.
+- **Self-checking testbench.** The RTL must give the same prediction for every branch and the same misprediction
+  count. After each misprediction the testbench issues random wrong-path predictions before the fix, so a match also
+  shows the history repair works and the wrong path never trains the tables.
+- **Results (Icarus 12.0):** 48 / 48 runs pass (12 configurations × 4 traces), and 44 / 44 with up to 5 wrong-path
+  predictions per misprediction.
+- **Mutation check:** 10 injected bugs are all caught, each on at least 3 of the 4 traces: no history restore on a
+  fix, wrong outcome on restore, gshare trained on filtered branches, gshare not trained on filter misses, no
+  run-length reset, confidence threshold off by one, filtered branches entering the history in nh (separately at
+  predict and at fix), no XOR folding, and wrapping counters.
+- **Lint:** Verilator 5.032 is clean apart from one intended width truncation.
+
+### 12.3 Synthesis
+
+Yosys 0.71, two flows: generic gates with flip-flop tables, and Xilinx 7-series with tables mapped to LUTRAM.
+
+| Configuration | Bits | Generic cells | Generic depth | xc7 LUT | xc7 LUTRAM | xc7 depth |
+|---|---|---|---|---|---|---|
+| gshare 256 | 520 | 3,468 | 17 | 24 | 4 | 28 |
+| filtered 128 + 64 | 520 | 3,449 | 18 | 25 | 6 | 36 |
+| gshare 1,024 | 2,058 | 13,982 | 20 | 47 | 16 | 32 |
+| filtered 512 + 256 | 2,058 | 13,831 | 21 | 45 | 16 | 46 |
+| gshare 4,096 | 8,204 | 53,977 | 24 | 128 | 64 | 47 |
+| filtered 2,048 + 1,024 | 8,204 | 53,563 | 22 | 123 | 64 | 61 |
+
+At equal storage the filter costs no extra logic: halving the gshare table pays for it, and cell and LUT counts are
+within ~1 %. It does lengthen the FPGA predict path by 8–14 levels (the saturation check and the output multiplexer
+sit after the filter read). Depth here is a Yosys cell count, not a timing result; Cadence Genus scripts are included
+but were not run (§15). The hardware result therefore agrees with the simulation: the filter is cheap in area, but it
+buys nothing in accuracy on these workloads and may cost cycle time.
+
+## 13. Filtered gshare in the CVA6 core
+
+gem5 models a predictor's decisions but not its hardware. To check both in a real design, I put the predictor into
+CVA6 [17], an open-source 6-stage in-order RV64GC core, and ran the workloads on its cycle-accurate Verilator model.
+
+### 13.1 Integration
+
+- **Where it sits.** The predictor replaces the direction prediction of CVA6's 128-entry BHT in the frontend; the BTB,
+  return stack and the rest of the core are unchanged. A `+bp_mode` plusarg selects the stock BHT (bit for bit the
+  original core) or the filtered gshare, and further plusargs set table sizes, history and the nh option at run time,
+  so one Verilator build runs all 10 configurations.
+- **Carrying the metadata.** CVA6 does not carry predictor state down the pipeline, so a 32-entry queue of in-flight
+  conditional branches holds each branch's history and table indices from fetch to resolve. A mispredict restores the
+  history from the queue, as the Fix port of §12.1 does. A branch that resolves without being at the queue head is
+  counted as a **desync**; there were none in any run.
+- **Measurement.** New performance events count resolved and mispredicted conditional branches, filtered branches,
+  filter mispredictions and desyncs. The workloads run bare-metal (newlib, HTIF), with the same region-of-interest
+  markers as in gem5, now reading CVA6's hardware counters.
+- **One workload change.** `sorted` prepares its input with `qsort`, which took hours per run on the RTL model; the
+  CVA6 build uses a counting sort that yields the same array and checksum. The measured loop is unchanged.
+
+### 13.2 Two predictions per cycle
+
+CVA6 fetches up to two compressed instructions per cycle, so the predictor needs two ports. The obvious design chains
+the second port's history through the first port's prediction, and it nearly doubled the logic depth (Yosys, 1,024
+budget, 2,058 bits):
+
+| Configuration | Cells | Flip-flops | Logic depth |
+|---|---|---|---|
+| gshare, 1 port | 7,434 | 2,058 | 19 |
+| gshare, 2 ports, chained | 8,876 | 2,058 | 37 |
+| gshare, 2 ports, final | 8,983 | 2,058 | 22 |
+| fgshare, 1 port | 7,832 | 2,058 | 20 |
+| fgshare, 2 ports, chained | 9,965 | 2,058 | 38 |
+| fgshare, 2 ports, final | 10,272 | 2,058 | 22 |
+| fgshare-nh, 2 ports, final | 10,147 | 2,058 | 39 |
+
+The second slot is used only when the first is predicted not taken, so its history can simply assume "not taken".
+A random-traffic equivalence test (200 K cycles per history mode) shows the two designs give identical predictions,
+and an injected bug produced 20,751 mismatches, so the test can fail. This brings the depth back to 22. It does not
+help nh, where whether the first branch enters the history depends on its own filter lookup: **the nh option costs
+logic depth in a superscalar frontend**, a cost the gem5 model cannot show.
+
+**Verification.** The two-port, runtime-sized predictor matches the gem5 C++ model on all 88 golden-vector runs (11
+configurations, each built at exact size and at maximum size, 4 traces each).
+
+### 13.3 Results
+
+All 120 runs (CVA6's BHT, and gshare, fgshare and nh at 256, 1 K and 4 K counters, on 12 workloads) completed with
+the QEMU checksum and 0 desyncs. Conditional MPKI:
+
+| Workload | BHT | g 256 | fg 256 | nh 256 | g 1K | fg 1K | nh 1K | g 4K | fg 4K | nh 4K |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `sorted` | 0.03 | 0.03 | 0.01 | 0.01 | 0.05 | 0.01 | 0.01 | 0.06 | 0.01 | 0.01 |
+| `random` | 76.88 | 77.13 | 76.53 | 76.80 | 77.21 | 76.84 | 76.86 | 77.21 | 76.96 | 77.08 |
+| `biased` | 16.01 | 16.06 | 15.98 | 17.74 | 16.02 | 15.95 | 16.67 | 16.05 | 16.01 | 16.81 |
+| `correlated` | 130.61 | 90.68 | 130.78 | 97.75 | 90.25 | 88.54 | 130.58 | 87.56 | 130.70 | 130.28 |
+| `pattern4` | 55.57 | 0.07 | 0.03 | 0.05 | 0.01 | 0.02 | 0.06 | 0.02 | 0.05 | 0.02 |
+| `pattern8` | 27.81 | 13.93 | 13.93 | 27.86 | 13.93 | 13.93 | 27.83 | 13.92 | 35.54 | 41.55 |
+| `pattern16` | 13.90 | 6.95 | 13.90 | 13.94 | 6.96 | 13.92 | 13.92 | 6.95 | 18.23 | 13.90 |
+| `pattern32` | 6.95 | 3.49 | 6.96 | 7.01 | 3.50 | 6.96 | 6.97 | 3.50 | 8.45 | 6.95 |
+| `pattern64` | 3.48 | 1.75 | 3.49 | 3.48 | 1.75 | 3.49 | 3.48 | 1.75 | 4.95 | 3.48 |
+| `interp` | 0.36 | 0.19 | 0.21 | 0.28 | 0.18 | 0.21 | 0.17 | 0.16 | 0.20 | 0.17 |
+| `sort` | 27.40 | 29.37 | 29.25 | 33.17 | 28.46 | 28.19 | 31.99 | 27.53 | 27.42 | 31.45 |
+| `bfs` | 19.43 | 20.90 | 22.29 | 28.70 | 20.70 | 21.73 | 20.23 | 22.43 | 22.09 | 19.94 |
+| **mean** | **31.54** | **21.71** | **26.11** | **25.57** | **21.58** | **22.48** | **27.40** | **21.43** | **28.39** | **28.47** |
+
+![CVA6 summary](../figures/cva6_summary.png)
+
+<p class="figure-caption">Figure 10. CVA6: mean conditional MPKI and geomean IPC (relative to gshare at the same budget) against storage.</p>
+
+![CVA6 per-workload change](../figures/cva6_delta.png)
+
+<p class="figure-caption">Figure 11. CVA6: change in conditional MPKI against gshare at equal storage, per workload.</p>
+
+- **Same conclusion as gem5.** At equal storage the filter doesn't beat gshare: mean MPKI 26.1 / 22.5 / 28.4 against
+  21.7 / 21.6 / 21.4, and geomean IPC 1.5–2.9 % lower. Every history-based predictor beats the stock BHT (31.5 MPKI,
+  IPC 3.6 % below gshare-256), mainly on the pattern loops and `correlated`.
+- **Same mechanisms.** The loop-exit branches of `pattern16`–`pattern64` stay one way for longer than the 3-bit
+  confidence (7 repeats), so the filter claims them and mispredicts every exit, doubling MPKI (§9.3). On `correlated`
+  fgshare lands either at gshare's level or at the no-history level of the BHT (about 130) depending on table size,
+  as in gem5 (§14). nh again doubles `pattern8`.
+- **Misprediction cost.** Regressing cycles on mispredictions across the 10 predictors of each workload gives 5.0–6.0
+  cycles per conditional misprediction on CVA6 (it resolves branches in the execute stage).
+
+![CVA6 vs gem5](../figures/cva6_vs_gem5.png)
+
+<p class="figure-caption">Figure 12. The same predictor, budget and workload in gem5 (O3) and on CVA6 (RTL).</p>
+
+**Agreement between the two models.** Over the 108 matching predictor/budget/workload points, log MPKI correlates
+at r = 0.986, although the cores differ (out-of-order vs in-order, train at commit vs at resolve), the binaries differ
+(GCC 15 with glibc vs GCC 13 with newlib), and CVA6's history holds conditional branches only. The two largest gaps
+are listed in §14.
+
+**Physical design.** A Cadence Genus → Innovus → GDS flow for the predictor block on the ASAP7 7 nm predictive
+library [18] (`src/cva6/pd/`) is written and dry-run tested, but not yet run with the real tools (§15).
+
+## 14. Anomalies and open questions
+
+1. **Plain TAGE mispredicts `pattern4`** (26.3 MPKI, exactly half of bimodal's 52.6) while it predicts periods 8–32
+   perfectly; MPP-8KB is also worse at P = 4 than at P = 8. TAGE-SC-L and L-TAGE get P = 4 right. A plausible cause is
+   TAGE's minimum history length interacting with a 12-branch period, but I did not isolate it.
+2. **`correlated` under the filter is bimodal-level at two of four budgets** (131 MPKI, so the XOR branch is not
+   learned at all) and better than gshare at the other two; nh shows the opposite pattern. Since bias and confidence
+   behave the same at every budget, the likely cause is the index: the filtered table is half the size with the same
+   history length, so the history is folded differently, and particular (PC, history) combinations may collide. This is
+   a hypothesis; the same kind of single-point spike appears in the `hist` sweep (§10).
+3. **nh doubles `pattern8`** at three budgets, opposite to the unit-test loop trace where it removed nearly all misses.
+   The RTL vectors give a hint: the period-8 loop with its back-edge jump needs 16 history bits, which only the
+   16,384 budget (14 bits) comes close to.
+4. **`biased` and `bfs` at the 16,384 budget:** fg makes `biased` worse (16.1 → 20.8) and nh makes `bfs` worse
+   (10.5 → 19.0), at the budget where filtering should matter least. Not explained.
+5. **Two gaps between gem5 and CVA6** (§13.3). fgshare at 4 K counters is worse on CVA6 than in gem5 on the pattern
+   loops (`pattern8` nh: 25.6 in gem5, 41.6 on CVA6). And gem5's gshare at 256 counters on `interp` gives 5.04 MPKI,
+   against 0.18–0.19 at every other size and on CVA6. Neither was investigated.
+
+## 15. Limitations
+
+- **Microbenchmarks, not SPEC.** Each kernel isolates one behaviour, and together they have only tens of static
+  branches, so there is almost no capacity aliasing (§7). Update filtering was proposed and evaluated on programs with
+  thousands of static branches [8], where the picture may differ. The results here show mechanisms, not expected gains
+  on real applications.
+- **Simulation scope.** One core in syscall-emulation mode, no OS, kernel-only region of interest, one microarchitecture.
+- **Pipeline depth is modelled as extra decode-to-rename delay.** It raises the refill cost of a misprediction, but a
+  real deeper pipeline would also change other latencies.
+- **No direct wrong-path cycle count.** The squash-cycle statistic the parser reads is 0 in every run (the stat name
+  changed in gem5 v26); the misprediction cost is inferred from regressions instead (§11).
+- **No oracle predictor**; TAGE-SC-L 64KB is the upper reference and some workloads act as near-oracle cases.
+- **`compare` is not storage-matched**; `size` and `filter` are.
+- **One design point for the filter.** Run-length confidence only; no agreement-based, accuracy-based or tagged filter.
+- **RTL:** single-cycle combinational table read (suits small tables); one branch in flight in the standalone
+  testbench (the CVA6 runs exercise many in flight); Yosys depth is not timing. The Genus/Innovus flow for ASAP7 is
+  written but has not been run, so there are no timing, area or power numbers from a standard-cell library.
+- **CVA6 scope.** Bare-metal runs of the same kernels on one in-order core configuration; only the direction
+  predictor is changed, and it replaces the BHT rather than combining with it. Three budgets instead of four; the
+  `ptrchase` workload and the 16 K budget were dropped to keep RTL simulation time manageable.
+- **gem5 SE mode corrupts `argv`** for static RISC-V glibc binaries; arguments are compiled into each binary instead,
+  and every run's checksum is compared with QEMU to catch any similar corruption.
+
+## 16. Next steps
+
+1. **Real programs.** Run a subset of SPEC CPU or MiBench-style programs with thousands of static branches, where
+   capacity aliasing actually occurs, ideally with simpoints to keep runs short.
+2. **A correlation-aware filter.** Filter a branch only after the filter has been more accurate than gshare for it for
+   some time, so biased-but-correlated branches (the loop case of §9.3) stay with gshare.
+3. **Spend the saved bits.** A 32-entry filter performs like a 256-entry one here; use the difference to keep the gshare
+   table at full size and re-run the storage-matched comparison.
+4. **Choose history length per budget**, since it moves MPKI more than filtering; or compare against a predictor that
+   handles history length itself (TAGE) at the same storage.
+5. **Explain the open anomalies** of §14 by tracing indices for the affected branches.
+6. **Fix the squash-cycle statistic**, and run the ASAP7 Genus/Innovus flow (`src/cva6/pd/`) for timing, area
+   and power of each configuration.
+
+## 17. Reproducibility
+
+```bash
+# gem5 v26 stable with both patches
+cd ~/gem5 && git checkout -b bp-project 9d36889
+git am <repo>/src/gem5/patches/0001-gshare-port.patch <repo>/src/gem5/patches/0002-filtered-gshare.patch
+scons build/RISCV/gem5.opt -j$(nproc)
+
+cd <repo>
+make && make check && make test && make env
+for e in compare filter hist size penalty; do python3 scripts/run_matrix.py $e -j14; done
+make parse plots
+make rtl-sim rtl-synth
+
+# CVA6 (upstream ba7dec142 + src/cva6/patches/0001-fgshare-bp.patch; see src/cva6/README.md)
+make -C src/cva6/sw
+python3 scripts/run_cva6.py -j10 && python3 analysis/parse_cva6.py && python3 analysis/plot_cva6.py
+```
+
+Every experiment's per-run results are in `results/processed/<experiment>.csv` (one row per run, with the checksum
+check and storage bits), the sweep logs in `results/logs/`, and the figures in `figures/`. Raw gem5 output (785 MB) is
+archived separately; for CVA6 only each run's console output is kept (the testbench's instruction traces, 141 GB,
+were deleted). The full layout is in the README. Figure 13 shows every experiment in the order it was run, including
+the runs that were superseded and why.
+
+![Experiment timeline](../figures/experiment_timeline.png)
+
+<p class="figure-caption">Figure 13. Experiments in chronological order. Solid boxes completed; dashed boxes were superseded or stopped. Arrows mark a result that led to the next run.</p>
+
+## 18. Conclusion and lessons learned
+
+On these workloads, spending part of a fixed predictor budget on a bias filter does not pay. The filter does exactly
+what it was designed to do when two branches alias in a small table, but such aliasing barely exists in kernels with
+tens of static branches, and the filter has a cost the original idea did not emphasize: a branch that is biased can
+still be correlated, and filtering it throws the correlation away. Giving the same bits to a larger gshare, choosing a
+better history length, or using a local-history component all do more. A deeper pipeline makes every one of the
+filter's extra mispredictions more expensive, at one cycle per stage. The same result holds inside a real core: on
+CVA6 the filter loses for the same reasons, and building it there showed a hardware cost the simulator could not,
+since a second prediction port nearly doubles the logic depth unless its history is decoupled.
+
+Lessons:
+
+- **Predict before you run.** Both flawed workloads, the predictor size-unit bug and the gshare port's behaviour were
+  only caught because each result had a number to disagree with.
+- **Match storage, and count the new structure's bits.** Against an unmatched baseline the filter would have looked
+  better; at equal bits it loses.
+- **Instrument the mechanism, not just the outcome.** Counting which component mispredicted turned "loops get worse"
+  into an exact explanation (two misses per period, both by the filter) and corrected my first guess.
+- **Check a simulator result on a second model.** The CVA6 runs reproduced the gem5 ranking (r = 0.986), which
+  makes the conclusion stronger than either model alone; they also exposed what gem5 cannot show, such as the
+  two-port logic depth.
+- **Workload choice decides what can be seen.** Microbenchmarks are good at explaining mechanisms and bad at
+  measuring a capacity-pressure optimization.
+
+## 19. AI-use note
+
+_Draft from what is recorded in the repository and the session history. Parts marked **TODO** need the author's
+input before submission._
+
+I used Claude (Anthropic) as a coding and writing assistant inside the project folder, through Claude Code.
+
+### 18.1 Division of work
+
+| Stage | What the AI did | What I did |
+|---|---|---|
+| Proposal and design | _TODO_ | _TODO: chose the topic and question; …_ |
+| gshare port (0001) | Co-wrote the port (the commit carries a co-author trailer) | _TODO: which parts you wrote, reviewed or changed_ |
+| FilteredGshareBP (0002) | Wrote the C++ predictor, SimObject, `apply.py` and unit tests from the proposal's design | _TODO_ |
+| Workloads and config | _TODO_ | _TODO_ |
+| Experiments | Wrote `run_matrix.py` experiments and the parser columns; started the sweeps and checked checksums | _TODO_ |
+| RTL | Wrote the SystemVerilog predictor, testbench, vector generator, Python transcription, Yosys and Cadence scripts; installed Yosys from pip; ran simulation, mutation tests, lint and synthesis | _TODO_ |
+| Analysis and figures | Wrote the plotting scripts, computed the tables and regressions in this report, proposed interpretations | _TODO_ |
+| CVA6 integration | Wrote the two-port predictor, CVA6 frontend/perf-counter changes, branch queue, bare-metal runtime, sweep runner, parser and plots; found and fixed the two-port depth problem; ran the 120-run sweep | _TODO_ |
+| Physical design | Wrote the ASAP7 Genus/Innovus scripts and the results collector; dry-run tested them with stub tools | _TODO: ran them on the ECSE server?_ |
+| Writing | Drafted this report, the README and the lab notes | _TODO: reviewed and edited_ |
+
+### 18.2 AI errors found during the project
+
+| # | What the AI got wrong | How it was caught | Outcome |
+|---|---|---|---|
+| 1 | Explained the filter's loop failure as "gshare misses again while the filter relearns" (lab notes) | The filter/gshare misprediction counters while writing this report: gshare makes 10 misses in total | Corrected to the wrap-around-branch mechanism (§9.3) |
+| 2 | Penalty sweep config did not size gem5's O3 time buffers; all 52 deep-pipeline runs panicked at tick 0 | `FAIL` lines in the sweep log | Buffers sized to the delay (capacity only); 52 runs rerun |
+| 3 | Two job-queue scripts waited on `pgrep -f` patterns that matched their own command line, so the queued sweeps never started | Status checks showed no gem5 processes | Jobs started directly |
+| 4 | A first scons build "succeeded" because a trailing `echo` hid the real exit status (scons was not on the PATH) | No binary was produced | Built inside the Python venv that has scons |
+| 5 | Picked a plot colour for bi-mode too close to gshare's for readers to tell apart | The palette validator | Recoloured; all four-predictor figures pass |
+| 6 | Committed lines that another concurrent session had added to the README | Review of the commit | Commit amended |
+| 7 | The CVA6 runner counted runs killed by the system as finished (the testbench prints SUCCESS on SIGTERM), so 53 runs looked complete when 28 were | The results parser found runs without a checksum | Stricter completion check; the 25 runs rerun |
+| 8 | Started the CVA6 sweep with 15 parallel simulations, which ran out of memory (2.3 GB each) | The sweep was stopped by the memory limit | Restarted with 10 in parallel |
+| _TODO_ | _Earlier errors (e.g. the first m5op macro, the size-unit bug, the two flawed workloads): who made them, and who caught them?_ | | |
+
+### 18.3 What was verified independently of the AI
+
+- Every gem5 run's checksum against QEMU; the `filter_size = 0` regression against gshare in unit tests and in gem5;
+  unit tests with wrong-path injection under sanitizers; the RTL against the gem5 model's own vectors with mutation
+  testing.
+- Each workload against a predicted outcome before its results were used.
+- _TODO: anything you re-derived by hand, read in the gem5 source, or rejected._
+
+### 18.4 Claims that rest on the AI's judgement
+
+- The explanations of the open anomalies (§14) and of the nh losses (§9.5) are interpretations, not isolated tests.
+- References [1]–[7] and [11]–[14] were cited from the AI's knowledge; [8]–[10] and [15] were checked in a paper
+  search; [17] was also checked in a paper search, [16] and [18] were not. _TODO: check the remaining references._
+
+## 20. References
+
+1. J. E. Smith, "A study of branch prediction strategies," *ISCA*, 1981.
+2. T.-Y. Yeh and Y. N. Patt, "Two-level adaptive training branch prediction," *MICRO-24*, 1991.
+3. S. McFarling, "Combining branch predictors," DEC WRL Technical Note TN-36, 1993.
+4. P.-Y. Chang, E. Hao, T.-Y. Yeh and Y. N. Patt, "Branch classification: a new mechanism for improving branch
+   predictor performance," *MICRO-27*, 1994.
+5. E. Sprangle, R. S. Chappell, M. Alsup and Y. N. Patt, "The agree predictor: a mechanism for reducing negative branch
+   history interference," *ISCA*, 1997.
+6. C.-C. Lee, I.-C. K. Chen and T. N. Mudge, "The bi-mode branch predictor," *MICRO-30*, 1997.
+7. P. Michaud, A. Seznec and R. Uhlig, "Trading conflict and capacity aliasing in conditional branch predictors,"
+   *ISCA*, 1997.
+8. P.-Y. Chang, M. Evers and Y. N. Patt, "Improving branch prediction accuracy by reducing pattern history table
+   interference," *PACT*, 1996.
+   [link](https://consensus.app/papers/details/w:3889eb46-47b3-4e86-be15-6fce7b2ec767/)
+9. G. H. Loh and D. A. Jiménez, "Reducing the power and complexity of path-based neural branch prediction,"
+   *WCED*, 2005. [link](https://consensus.app/papers/details/w:915a9763-e6a0-440c-a65f-ae97b04f6892/)
+10. D. Gope and M. H. Lipasti, "Bias-free branch predictor," *MICRO-47*, 2014.
+    [link](https://consensus.app/papers/details/w:faf07e29-5c0a-4da2-b6fe-814a6e28927e/)
+11. A. Seznec and P. Michaud, "A case for (partially) TAgged GEometric history length branch prediction," *JILP*, 2006.
+12. A. Seznec, "TAGE-SC-L branch predictors again," *5th Championship Branch Prediction (CBP-5)*, 2016.
+13. D. A. Jiménez, "Multiperspective perceptron predictor," *CBP-5*, 2016.
+14. D. Schall et al., "The last-level branch predictor," *MICRO*, 2024.
+    [link](https://consensus.app/papers/details/w:25e2011a-98c9-465d-82bf-a3c040ce61d8/)
+15. E. Behrendt et al., "Taming wild branches: overcoming hard-to-predict branches using the Bullseye predictor,"
+    arXiv, 2025. [link](https://consensus.app/papers/details/w:e03707fe-18a7-41bb-9001-e27d07327e87/)
+16. J. Lowe-Power et al., "The gem5 simulator: version 20.0+," arXiv:2007.03152, 2020.
+17. F. Zaruba and L. Benini, "The cost of application-class processing: energy and performance analysis of a
+    Linux-ready 1.7-GHz 64-bit RISC-V core in 22-nm FDSOI technology," *IEEE Trans. VLSI Systems*, 2019.
+    [link](https://consensus.app/papers/details/w:66424ec5-da8e-4894-8d98-74bebfb91dab/)
+18. L. T. Clark et al., "ASAP7: a 7-nm finFET predictive process design kit," *Microelectronics Journal*, 2016.

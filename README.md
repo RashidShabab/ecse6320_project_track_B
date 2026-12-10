@@ -10,9 +10,11 @@ Full environment: `env/`.
 
 ## Report
 
-_Not written yet._ `report/` will hold `Report.md`, `Report.tex` and `Report.pdf`. Until then:
-[proposal](docs/PROPOSAL.md) and [lab notes](docs/NOTES.md) (setup problems, validation, every
-experiment's results and open questions).
+- [Report.pdf](report/Report.pdf)
+- [Report.tex](report/Report.tex) (LaTeX source)
+- [Report.md](report/Report.md) (Markdown; `make report` rebuilds the other two)
+- [Proposal](docs/PROPOSAL.md) and [lab notes](docs/NOTES.md) (setup problems, validation, every
+  experiment's results and open questions)
 
 ## AI use
 
@@ -42,6 +44,7 @@ python3 scripts/run_matrix.py filter --dry-run  # list the runs without starting
 # 4. results and figures
 make parse                                      # results/raw/<exp>/ -> results/processed/<exp>.csv
 make plots                                      # -> figures/*.png (needs matplotlib)
+make report                                     # -> report/Report.tex, Report.pdf (needs pandoc, pdflatex)
 
 # 5. RTL (optional): Icarus Verilog 12, Yosys >= 0.10
 make rtl-sim rtl-synth
@@ -96,12 +99,14 @@ every extra misprediction cost more, so the filter's losses grow on deeper pipel
 | `src/rtl/` | SystemVerilog filtered gshare (and gshare baseline), testbench, Yosys and Cadence flows; see `src/rtl/README.md` |
 | `scripts/run_matrix.py` | Runs an experiment matrix in parallel; skips finished runs |
 | `scripts/env_capture.sh` | Host, gem5 commit, toolchain and tool versions |
+| `scripts/build_report.py` | `report/Report.md` → `Report.tex` and `Report.pdf` (figures copied to `report/report_figures/`) |
 | `results/raw/<exp>/<run>/` | gem5 output per run: `stats.txt`, `config.ini`, `simout.txt`, `simerr.txt` (not in git) |
 | `results/processed/<exp>.csv` | One row per run: ROI metrics, checksum check, storage bits; `rtl_synth.csv` |
 | `results/logs/` | Sweep logs (`ok` / `FAIL` per run) |
 | `analysis/` | Parser and plotting scripts (below) |
 | `figures/` | All plots |
 | `env/` | System snapshots |
+| `report/` | Report (Markdown, LaTeX, PDF) |
 | `docs/` | Proposal, lab notes, AI-use note |
 
 ## Experiments
@@ -169,6 +174,7 @@ workloads).
 | `plot_hist.py` | `hist_mpki.png` | gshare MPKI vs history length |
 | `plot_size.py` | `size_summary.png`, `size_mpki.png` | Predictors vs storage: mean and per workload |
 | `plot_penalty.py` | `penalty_depth.png`, `penalty_rob.png` | IPC vs extra front-end cycles and ROB size |
+| `plot_diagram.py` | `fgshare_datapath.png` | FilteredGshareBP datapath (report Figure 1) |
 
 Each plot script also prints the numbers behind its figure. Run them from `analysis/` or with `make plots`.
 

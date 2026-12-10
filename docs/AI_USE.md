@@ -18,7 +18,14 @@ Claude (Anthropic), used as a coding and writing assistant inside the project fo
 - **RTL (`src/rtl/`).** Claude wrote the SystemVerilog predictor, the testbench, the golden-vector
   generator, the Python transcription used to check the RTL equations, and the Yosys and
   Cadence scripts. _TODO: what you checked or changed after running Icarus/Yosys/Genus._
-- **Documents.** Claude drafted this README and this note.
+- **CVA6 integration (`src/cva6/`).** Claude wrote the two-port, runtime-sized predictor
+  (`fgshare_core.sv`), the CVA6 glue and branch queue (`fgshare_bp.sv`), the frontend,
+  performance-counter and testbench changes (`patches/0001-fgshare-bp.patch`), the bare-metal
+  runtime, the sweep runner, parser and plots; found the two-port logic-depth problem in
+  synthesis and wrote the equivalence test for the fix. _TODO: what you checked or changed._
+- **Physical design (`src/cva6/pd/`).** Claude wrote the ASAP7 Genus/Innovus scripts and the
+  results collector, tested only with stub tools. _TODO: whether you ran them, and what you fixed._
+- **Documents.** Claude drafted this README, this note and the report.
 - _TODO: earlier work (workloads, config, validation runs, NOTES.md): which parts did AI
   help with?_
 
@@ -33,6 +40,9 @@ Claude (Anthropic), used as a coding and writing assistant inside the project fo
 - Workload behaviour is checked against a predicted outcome before results are used;
   this caught two flawed workloads (`random` memorizable, `correlated` branch removed by
   gcc) and a size-unit bug (LocalBP takes bits, not counters). See `docs/NOTES.md`.
+- The CVA6 predictor matches the gem5 C++ model's golden vectors (88/88); every CVA6 run
+  reports 0 queue desyncs and the QEMU checksum; the two-port design is checked against the
+  chained one by a random-traffic equivalence test that an injected bug fails.
 - _TODO: anything you re-derived by hand, read in the gem5 source, or rejected._
 
 ## What was rejected or changed

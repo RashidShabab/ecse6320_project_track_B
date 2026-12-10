@@ -1,0 +1,282 @@
+% results_experiments.tex -- experiments in chronological order and their results.
+% \input{results_experiments} from a document that loads graphicx, booktabs and float
+% (as report/Report.tex does). Figures are read from report_figures/.
+% Numbers: gem5 and standalone RTL from report/Report.md (results/processed/*.csv);
+% CVA6 from results/processed/cva6.csv (all 120 runs).
+
+\section{Experiments and results}
+\label{sec:experiments}
+
+\subsection{Chronology}
+
+Figure~\ref{fig:timeline} lists every experiment in the order it was run. The work fell into
+three phases: validation of the gem5 setup and of the existing predictors (19~November 2026),
+the experiments of the proposal and the standalone RTL (6--7~December), and the integration
+of the filtered predictor into the CVA6 core (9--10~December). Three runs were superseded, and
+each of them led to a correction that is part of the method: the first \texttt{compare} run
+exposed two flawed workloads, the first \texttt{penalty} run exposed an O3 time-buffer limit in
+gem5, and synthesis of the first two-port CVA6 predictor exposed a doubled logic depth.
+Table~\ref{tab:experiments} summarizes the experiments.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{report_figures/experiment_timeline.png}
+  \caption{Experiments in chronological order. Solid boxes completed; dashed boxes were
+    superseded or stopped. Arrows mark a result that led to
+    the next run.}
+  \label{fig:timeline}
+\end{figure}
+
+\begin{table}[H]
+  \centering\small
+  \caption{Experiments. All gem5 runs (908) and all CVA6 runs (120) print the same
+    checksum as the workload under QEMU.}
+  \label{tab:experiments}
+  \begin{tabular}{@{}llrp{4.6cm}p{5.2cm}@{}}
+    \toprule
+    Date & Experiment & Runs & What varies & Outcome \\
+    \midrule
+    19 Nov & \texttt{smoke}   & 13  & tournament, default sizes & matches the predicted outcomes \\
+    19 Nov & \texttt{compare} & 117 & 9 gem5 predictors, default sizes & predictions hold; two workloads fixed \\
+    6 Dec  & \texttt{filter}  & 260 & gshare / fgshare / nh, 4 equal budgets; filter size, confidence & filter loses at every budget \\
+    6 Dec  & RTL              & 48  & 12 configurations $\times$ 4 traces vs.\ gem5 model & all match; area within $\sim$1\,\% of gshare \\
+    6 Dec  & \texttt{hist}    & 63  & gshare history length 1--24 bits & \texttt{correlated} best at 2 bits \\
+    6 Dec  & \texttt{size}    & 260 & 4 predictors, 256--64\,K entries & tournament best at every storage \\
+    6 Dec  & \texttt{penalty} & 208 & +0--16 front-end cycles; ROB 64--512 & 1.00 cycle per misprediction per stage \\
+    7 Dec  & RTL wrong path   & 44  & up to 5 wrong-path predictions; 10 mutants & all pass; all mutants caught \\
+    9 Dec  & CVA6 core check  & 88  & 11 configurations $\times$ 2 builds $\times$ 4 traces & all match the gem5 model \\
+    9 Dec  & CVA6 synthesis   & 7   & 1 vs.\ 2 predict ports & second port: depth 19$\to$37, fixed to 22 \\
+    9--10 Dec & CVA6 sweep    & 120 & 10 predictors $\times$ 12 workloads & same ranking as gem5; 0 desyncs (Section~\ref{sec:cva6}) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Validation of the existing predictors (\texttt{compare})}
+
+Nine gem5 predictors at their default sizes were run on all 13 workloads. Every predicted
+outcome held. \texttt{random} is flat at 76.9--77.4 conditional MPKI for every predictor.
+On \texttt{correlated} the ratio of bimodal to a global-history predictor is
+$130.6/87.0 = 1.50$, the value derived in advance (3 against 2 misses per 6 outcomes). The
+pattern period at which each predictor starts to fail follows its history length: tournament
+(11-bit local history) from $P=16$, bi-mode from $P=8$, TAGE only at $P=64$, and the
+predictors with a loop component never. The ported gshare is perfect at $P=4$ and misses
+exactly once per period from $P=8$, as an 11-bit global history should. The first run of
+this experiment found two flawed workloads (a repeated input that TAGE-SC-L memorized, and a
+branch GCC removed by jump threading); both were fixed and re-validated before any further
+experiment.
+
+\subsection{Table size (\texttt{size})}
+
+\begin{table}[H]
+  \centering\small
+  \caption{Mean conditional MPKI over 13 workloads against predictor storage.}
+  \label{tab:size}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    Storage & bimodal & gshare & bi-mode & tournament \\
+    \midrule
+    $\sim$1\,KB     & 29.42 & 20.90 & 20.42 & \textbf{19.01} \\
+    $\sim$3--4\,KB  & 29.42 & 20.02 & 20.47 & \textbf{18.82} \\
+    $\sim$12--16\,KB & 29.42 & 19.85 & 19.90 & \textbf{18.53} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Returns diminish almost immediately (Table~\ref{tab:size}): bimodal does not change from 0.1 to
+16\,KB, and the other predictors gain 1--2\,MPKI over a 64--256$\times$ range of storage,
+because the kernels have only tens of static branches. The only capacity effect is
+\texttt{bfs} (gshare 20.7$\to$10.5\,MPKI between 1 and 4\,KB), and the only aliasing case is
+\texttt{interp} with the smallest gshare (5.0 against 0.2\,MPKI).
+
+\subsection{Misprediction penalty (\texttt{penalty})}
+
+Adding front-end stages costs \textbf{1.00 cycle per misprediction per stage} (0.97--1.01 on
+every branch-bound workload, for both bimodal and TAGE-SC-L), while MPKI does not change.
+The value of a better predictor therefore grows with depth: the IPC ratio of TAGE-SC-L to
+bimodal rises from 1.21 at +0 cycles to 1.43 at +16. The reorder buffer does not interact
+with prediction: the ratio stays at 1.21 from 64 to 512 entries, and 128 entries are enough.
+
+\subsection{Filtered gshare against gshare at equal storage (\texttt{filter})}
+
+\begin{table}[H]
+  \centering\small
+  \caption{gem5: mean conditional MPKI (13 workloads) and geomean IPC relative to gshare.
+    fg = filtered gshare; nh = filtered branches kept out of the history.}
+  \label{tab:filter}
+  \begin{tabular}{@{}rrrrrrr@{}}
+    \toprule
+    Budget (counters) & Bits & gshare & fg & nh & IPC fg/gshare & IPC nh/gshare \\
+    \midrule
+    256    & 520    & \textbf{22.07} & 24.78 & 23.84 & 0.983 & 0.985 \\
+    1,024  & 2,058  & \textbf{21.43} & 21.59 & 25.81 & 0.988 & 0.946 \\
+    4,096  & 8,204  & \textbf{20.90} & 25.51 & 25.73 & 0.947 & 0.942 \\
+    16,384 & 32,782 & \textbf{20.02} & 20.85 & 21.71 & 0.974 & 0.981 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The hypothesis was not supported: the filter loses at every budget, by 0.2--4.6\,MPKI and
+1--5\,\% IPC (Table~\ref{tab:filter}). It works where it was designed to: on \texttt{interp}
+at 256 counters it removes the aliasing (206,898 to 9,021 mispredictions, $-96$\,\%). It
+fails on long loops: \texttt{pattern16}, \texttt{pattern32} and \texttt{pattern64} double
+their mispredictions at every budget. The predictor's own counters explain why. In
+\texttt{pattern16}, 125,001 of the 125,008 mispredictions are made by the filter, exactly two
+per period: the loop branch and its wrap-around branch both reach 7 repeats and are filtered,
+yet gshare had predicted the second one correctly from the first one's outcome in the
+history. The filter's confidence measures \emph{bias}, while what gshare needs to keep is
+\emph{correlation}. More confidence bits help (5 bits: 20.95\,MPKI) only by exceeding the
+budget, and filter size does not matter (32--256 entries all give 21.59).
+
+\subsection{History length (\texttt{hist})}
+
+gshare with 2,048 counters reaches 87.0\,MPKI on \texttt{correlated} with 2 history bits (the
+TAGE value) against 99.4 at the default 11 bits, and is worse than bimodal at 24 bits;
+\texttt{bfs} is best at 14 bits (12.9 against 21.5). The choice of history length moves MPKI
+more than filtering does.
+
+\subsection{Are the changes caused by branches?}
+
+Across the 117 \texttt{compare} runs, the change in cycles against bimodal correlates with the
+change in conditional mispredictions with $r = 0.9985$, at 9.0 cycles per misprediction; for
+filtered gshare against gshare $r = 0.994$ at 8.75 cycles. L2 misses are identical or nearly
+so across predictors, and the memory-bound \texttt{ptrchase} does not move.
+
+\subsection{Standalone RTL}
+
+The SystemVerilog predictor gives the same prediction as the gem5 C++ model on every branch:
+48 of 48 runs (12 configurations $\times$ 4 traces), and 44 of 44 with up to 5 wrong-path
+predictions injected before each repair. All 10 injected bugs are caught. In Yosys, at equal
+storage the filtered predictor is within about 1\,\% of gshare in cells and LUTs (it is paid for
+by halving the gshare table), but its FPGA predict path is 8--14 logic levels deeper.
+
+\subsection{Filtered gshare in the CVA6 core}
+\label{sec:cva6}
+
+The predictor was integrated into the frontend of CVA6 (in-order, 6 stages, RV64GC) and the
+workloads were run bare-metal on its Verilator model, with the region of interest measured by
+the core's hardware performance counters. Because CVA6 does not carry predictor state down the
+pipeline, a queue of in-flight conditional branches holds each branch's history and table
+indices from fetch to resolve; a branch that resolves without being at the queue head is
+counted as a desync.
+
+\paragraph{Verification.} The CVA6 version of the predictor matches the gem5 model on all 88
+golden-vector runs (11 configurations, built at exact size and at maximum size with runtime
+sizing, 4 traces each). In the core, every completed run reports \textbf{0 desyncs} and the
+QEMU checksum.
+
+\paragraph{Hardware cost of two predictions per cycle.} CVA6 fetches two compressed
+instructions per cycle, so the predictor needs two ports. Chaining the second port's history
+through the first port's prediction nearly doubled the logic depth (Table~\ref{tab:ports}).
+Since the second slot is only used when the first is predicted not taken, its history can
+assume a not-taken outcome; a random-traffic equivalence test (200\,K cycles per history mode,
+and an injected bug producing 20,751 mismatches) shows the two versions give identical
+predictions. This brings the depth back to 22. It does not help the nh variant, where whether
+the first branch enters the history depends on its own filter lookup.
+
+\begin{table}[H]
+  \centering\small
+  \caption{Yosys generic synthesis of the CVA6 predictor, 1,024-counter budget (2,058 bits).}
+  \label{tab:ports}
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    Configuration & Cells & Flip-flops & Logic depth \\
+    \midrule
+    gshare, 1 port              & 7,434  & 2,058 & 19 \\
+    gshare, 2 ports, chained    & 8,876  & 2,058 & 37 \\
+    gshare, 2 ports, final      & 8,983  & 2,058 & 22 \\
+    fgshare, 1 port             & 7,832  & 2,058 & 20 \\
+    fgshare, 2 ports, chained   & 9,965  & 2,058 & 38 \\
+    fgshare, 2 ports, final     & 10,272 & 2,058 & 22 \\
+    fgshare-nh, 2 ports, final  & 10,147 & 2,058 & 39 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Results.} All 120 runs completed (CVA6's own 128-entry BHT, and gshare, fgshare
+and nh at 256, 1\,K and 4\,K counters, on 12 workloads), all with the QEMU checksum and
+0~desyncs (Table~\ref{tab:cva6}, Figures~\ref{fig:cva6summary} and~\ref{fig:cva6delta}).
+The CVA6 result repeats the gem5 result: \textbf{at equal storage the filter does not beat
+gshare.} Mean conditional MPKI over the 12 workloads is 21.7 / 21.6 / 21.4 for gshare at
+256 / 1\,K / 4\,K counters, against 26.1 / 22.5 / 28.4 for fgshare and 25.6 / 27.4 / 28.5
+for nh; geometric-mean IPC is 1.5--2.9\,\% below gshare's. Every history predictor beats the
+stock BHT (31.5\,MPKI, IPC 3.6\,\% below gshare-256), mainly on the pattern loops and
+\texttt{correlated}.
+
+The losses come from the same two mechanisms as in gem5.
+(1)~The loop-exit branches of \texttt{pattern16}--\texttt{pattern64} stay in one direction for
+longer than the 3-bit confidence counter (7~repeats), so the filter claims them and then
+mispredicts every exit, which doubles MPKI (\texttt{pattern16}: 13.9 against 6.95). In gem5,
+4-bit confidence brought \texttt{pattern16} back to gshare's level.
+(2)~On \texttt{correlated} the filter takes 26\,\% of the branches, and fgshare lands either at
+gshare's level (88.5 at 1\,K) or at the no-history level of the BHT (about 130) depending on
+the table size, as it does in gem5 (88.6--131.2 over its budgets). Bias is what the filter
+measures, but correlation is what gshare needs.
+Keeping filtered branches out of the history (nh) is worse again on \texttt{pattern8}, where it
+removes the branch whose outcome predicts the next one (27.8 against 13.9).
+
+Across the 108 predictor/budget/workload points the two models agree closely (Pearson $r=0.986$
+on log MPKI, Figure~\ref{fig:cva6gem5}). The largest differences are fgshare at 4\,K counters
+on the pattern loops, which is worse on CVA6 (\texttt{pattern8} nh: 25.6 in gem5, 41.6 on
+CVA6), and gem5's gshare at 256 counters on \texttt{interp} (5.04 against 0.18--0.19 at
+every other size and on CVA6); neither was investigated further. Regressing cycles on
+mispredictions across the ten predictors of each workload gives 5.0--6.0 cycles per conditional
+misprediction on CVA6 (a mispredicted branch resolves in the execute stage).
+\texttt{sorted}, \texttt{random} and \texttt{biased} have too little spread in
+mispredictions for this estimate.
+
+\begin{table}[H]
+  \centering\small
+  \caption{CVA6: conditional MPKI of all 120 runs. The CVA6 BHT uses 384 bits; budgets are
+    in gshare counters (fgshare and nh: half the counters plus a filter, same storage).}
+  \label{tab:cva6}
+  \resizebox{\linewidth}{!}{%
+  \begin{tabular}{@{}lr|rrr|rrr|rrr@{}}
+    \toprule
+    & & \multicolumn{3}{c|}{256} & \multicolumn{3}{c|}{1,024} & \multicolumn{3}{c}{4,096} \\
+    Workload & BHT & g & fg & nh & g & fg & nh & g & fg & nh \\
+    \midrule
+    \texttt{sorted} & 0.03 & 0.03 & 0.01 & 0.01 & 0.05 & 0.01 & 0.01 & 0.06 & 0.01 & 0.01 \\
+    \texttt{random} & 76.88 & 77.13 & 76.53 & 76.80 & 77.21 & 76.84 & 76.86 & 77.21 & 76.96 & 77.08 \\
+    \texttt{biased} & 16.01 & 16.06 & 15.98 & 17.74 & 16.02 & 15.95 & 16.67 & 16.05 & 16.01 & 16.81 \\
+    \texttt{correlated} & 130.61 & 90.68 & 130.78 & 97.75 & 90.25 & 88.54 & 130.58 & 87.56 & 130.70 & 130.28 \\
+    \texttt{pattern4} & 55.57 & 0.07 & 0.03 & 0.05 & 0.01 & 0.02 & 0.06 & 0.02 & 0.05 & 0.02 \\
+    \texttt{pattern8} & 27.81 & 13.93 & 13.93 & 27.86 & 13.93 & 13.93 & 27.83 & 13.92 & 35.54 & 41.55 \\
+    \texttt{pattern16} & 13.90 & 6.95 & 13.90 & 13.94 & 6.96 & 13.92 & 13.92 & 6.95 & 18.23 & 13.90 \\
+    \texttt{pattern32} & 6.95 & 3.49 & 6.96 & 7.01 & 3.50 & 6.96 & 6.97 & 3.50 & 8.45 & 6.95 \\
+    \texttt{pattern64} & 3.48 & 1.75 & 3.49 & 3.48 & 1.75 & 3.49 & 3.48 & 1.75 & 4.95 & 3.48 \\
+    \texttt{interp} & 0.36 & 0.19 & 0.21 & 0.28 & 0.18 & 0.21 & 0.17 & 0.16 & 0.20 & 0.17 \\
+    \texttt{sort} & 27.40 & 29.37 & 29.25 & 33.17 & 28.46 & 28.19 & 31.99 & 27.53 & 27.42 & 31.45 \\
+    \texttt{bfs} & 19.43 & 20.90 & 22.29 & 28.70 & 20.70 & 21.73 & 20.23 & 22.43 & 22.09 & 19.94 \\
+    \midrule
+    mean   & 31.54 & 21.71 & 26.11 & 25.57 & 21.58 & 22.48 & 27.40 & 21.43 & 28.39 & 28.47 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{report_figures/cva6_summary.png}
+  \caption{CVA6: mean conditional MPKI and geometric-mean IPC (relative to gshare at the same
+    budget) against predictor storage.}
+  \label{fig:cva6summary}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{report_figures/cva6_delta.png}
+  \caption{CVA6: change in conditional MPKI against gshare at equal storage, per workload.}
+  \label{fig:cva6delta}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{report_figures/cva6_vs_gem5.png}
+  \caption{The same predictor, budget and workload in gem5 (O3) and on CVA6 (RTL).}
+  \label{fig:cva6gem5}
+\end{figure}
+
+Absolute numbers are not expected to equal gem5's: the CVA6 binaries are built with GCC~13 and
+newlib instead of GCC~15 and glibc, the CVA6 history holds conditional branches only, and CVA6
+trains at resolve rather than at commit. For CVA6, \texttt{sorted} sorts its input with a
+counting sort instead of \texttt{qsort} (same array, same checksum); \texttt{qsort} alone took
+hours on the RTL model, and the measured loop is unchanged.

@@ -8,6 +8,7 @@
 #   make env          system snapshot                           -> env/system_info_<time>.txt
 #   make parse        results/raw/<exp>/ -> results/processed/<exp>.csv (every experiment run)
 #   make plots        results/processed/*.csv -> figures/*.png
+#   make report       report/Report.md -> report/Report.tex, report/Report.pdf (pandoc + pdflatex)
 
 PYTHON ?= python3
 EXPS   := compare filter hist size penalty
@@ -36,9 +37,13 @@ parse:
 plots:
 	@cd analysis && for e in $(EXPS); do \
 	    [ -f ../results/processed/$$e.csv ] && $(PYTHON) plot_$$e.py || echo "$$e: no CSV, skipped"; done
+	cd analysis && $(PYTHON) plot_diagram.py
+
+report:
+	$(PYTHON) scripts/build_report.py
 
 clean:
 	$(MAKE) -C src/workloads clean
 	rm -rf src/rtl/build
 
-.PHONY: all check test rtl-sim rtl-synth env parse plots clean
+.PHONY: all check test rtl-sim rtl-synth env parse plots report clean
