@@ -29,7 +29,20 @@ int main(int argc, char **argv) {
         if (mode == 2) a[i] = (r % 100) < 90 ? 200 : 50;
         else a[i] = (uint8_t)(r >> 32);
     }
+#ifdef SETUP_COUNTING_SORT
+    /* CVA6 build of `sorted` only (src/cva6/sw/Makefile): the same sorted array as
+     * qsort, in two passes. qsort's ~100-200 M setup instructions took hours on the
+     * cycle-accurate RTL model; the region of interest below is unchanged. */
+    if (mode == 0) {
+        long count[256] = {0};
+        for (long i = 0; i < n; i++) count[a[i]]++;
+        for (long v = 0, i = 0; v < 256; v++)
+            for (long k = 0; k < count[v]; k++) a[i++] = (uint8_t)v;
+    }
+    (void)cmp_u8;
+#else
     if (mode == 0) qsort(a, n, 1, cmp_u8);
+#endif
 
     roi_begin();
     uint64_t sum = 0;

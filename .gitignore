@@ -7,3 +7,6 @@ results/raw/
 # Course handout, not ours to publish
 ECSE4320_6320_TrackB_Projects.pdf
 src/rtl/build/
+src/cva6/pd/build/
+src/cva6/rtl/build/
+src/cva6/sw/build/

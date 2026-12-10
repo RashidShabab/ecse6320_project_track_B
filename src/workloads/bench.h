@@ -25,6 +25,10 @@
     __asm__ volatile("li a0, 0\n\tli a1, 0\n\t.long %0" ::"i"(0x7b | ((func) << 25)) : "a0", "a1", "memory")
 static inline void roi_begin(void) { M5OP(0x40); } /* reset_stats */
 static inline void roi_end(void)   { M5OP(0x41); } /* dump_stats  */
+#elif defined(CVA6)
+/* CVA6 bare metal (src/cva6/sw): zero and read the hardware performance counters. */
+void roi_begin(void);
+void roi_end(void);
 #else
 static inline void roi_begin(void) {}
 static inline void roi_end(void) {}

@@ -1,0 +1,614 @@
+diff --git a/core/Flist.cva6 b/core/Flist.cva6
+index 4459c1067..5b3b3ede8 100644
+--- a/core/Flist.cva6
++++ b/core/Flist.cva6
+@@ -179,6 +179,8 @@ ${CVA6_REPO_DIR}/core/frontend/bht2lvl.sv
+ ${CVA6_REPO_DIR}/core/frontend/ras.sv
+ ${CVA6_REPO_DIR}/core/frontend/instr_scan.sv
+ ${CVA6_REPO_DIR}/core/frontend/instr_queue.sv
++${CVA6_REPO_DIR}/core/frontend/fgshare_core.sv
++${CVA6_REPO_DIR}/core/frontend/fgshare_bp.sv
+ ${CVA6_REPO_DIR}/core/frontend/frontend.sv
+ 
+ // Cache subsystem
+diff --git a/core/cva6.sv b/core/cva6.sv
+index c73eea42c..cfcb35b10 100644
+--- a/core/cva6.sv
++++ b/core/cva6.sv
+@@ -694,6 +694,7 @@ module cva6
+   // --------------
+   // Frontend
+   // --------------
++  logic [2:0] bp_events_if_perf;
+   frontend #(
+       .CVA6Cfg(CVA6Cfg),
+       .bp_resolve_t(bp_resolve_t),
+@@ -722,7 +723,8 @@ module cva6
+       .icache_dreq_i      (icache_dreq_cache_if),
+       .fetch_entry_o      (fetch_entry_if_id),
+       .fetch_entry_valid_o(fetch_valid_if_id),
+-      .fetch_entry_ready_i(fetch_ready_id_if)
++      .fetch_entry_ready_i(fetch_ready_id_if),
++      .bp_events_o        (bp_events_if_perf)
+   );
+ 
+   // ---------
+@@ -1357,6 +1359,7 @@ module cva6
+         .miss_vld_bits_i    (miss_vld_bits),
+         .i_tlb_flush_i      (flush_tlb_ctrl_ex),
+         .stall_issue_i      (stall_issue),
++        .bp_events_i        (bp_events_if_perf),
+         .mcountinhibit_i    (mcountinhibit_csr_perf)
+     );
+   end : gen_perf_counter
+diff --git a/core/frontend/fgshare_bp.sv b/core/frontend/fgshare_bp.sv
+new file mode 100755
+index 000000000..3732064a4
+--- /dev/null
++++ b/core/frontend/fgshare_bp.sv
+@@ -0,0 +1,157 @@
++// fgshare_bp.sv - CVA6 glue for fgshare_core (filtered gshare).
++//
++// CVA6's stock predictors (bht, bht2lvl) are indexed by PC only and trained from the
++// resolved branch alone. A global-history predictor also needs, at resolve time, the
++// history and table indices it used at fetch, and CVA6 does not carry predictor state
++// down the pipeline. This module keeps it in a small queue of in-flight conditional
++// branches (like BOOM's fetch target queue):
++//   fetch   : every conditional branch accepted by the instruction queue pushes
++//             {pc, meta}; the speculative history shifts in its predicted direction.
++//   resolve : CVA6 resolves branches in program order, one per cycle, so the resolved
++//             branch is the queue head (checked by PC). Its meta trains the tables; on a
++//             mispredict the history is rebuilt from it.
++//   flush   : the controller flushes the frontend on every mispredict, exception, fence
++//             and CSR side effect, in the same cycle; all queued branches are younger
++//             than the flush point, so the queue is cleared and the history is reloaded
++//             from the last resolved branch.
++// A resolved branch that is not the queue head is counted as a desync (ev_desync_o) and
++// not trained on; this should stay at ~0 and is reported with every run.
++//
++// Runtime configuration (simulation plusargs, read once at time 0):
++//   +bp_mode=0|1   0: stock CVA6 BHT drives the frontend, 1: this predictor
++//   +bp_glog=N     log2 gshare counters        +bp_hist=N  history bits
++//   +bp_fen=0|1    filter present              +bp_flog=N  log2 filter entries
++//   +bp_conf=N     filter confidence bits      +bp_inhist=0|1 filtered branches in history
++module fgshare_bp #(
++    parameter config_pkg::cva6_cfg_t CVA6Cfg = config_pkg::cva6_cfg_empty,
++    parameter type bp_resolve_t = logic,
++    parameter int NPRED     = CVA6Cfg.INSTR_PER_FETCH,
++    parameter int MAX_G_LOG = 14,
++    parameter int MAX_F_LOG = 13,
++    parameter int MAX_HIST  = 24,
++    parameter int CONF_W    = 5,
++    parameter int QDEPTH    = 32
++) (
++    input  logic                                   clk_i,
++    input  logic                                   rst_ni,
++    input  logic                                   flush_i,
++    input  logic [NPRED-1:0]                       pred_valid_i,   // slot holds a cond. branch
++    input  logic [NPRED-1:0][CVA6Cfg.VLEN-1:0]     pred_pc_i,
++    input  logic [NPRED-1:0]                       pred_commit_i,  // slot consumed by the queue
++    output logic [NPRED-1:0]                       pred_taken_o,
++    input  bp_resolve_t                            resolved_branch_i,
++    output logic                                   use_o,          // +bp_mode=1
++    output logic                                   ev_filtered_o,  // resolved branch was filtered
++    output logic                                   ev_filter_miss_o,
++    output logic                                   ev_desync_o
++);
++    localparam int FL     = (MAX_F_LOG > 0) ? MAX_F_LOG : 1;
++    localparam int META_W = MAX_HIST + MAX_G_LOG + FL + 3;
++    localparam int M_FIDX = MAX_HIST + MAX_G_LOG;
++    localparam int M_PRED = M_FIDX + FL;
++    localparam int M_FILT = M_PRED + 1;
++    localparam int QB     = $clog2(QDEPTH);
++
++    // ------------------------------------------------------------ configuration
++    logic [4:0]        cfg_glog = 5'd10, cfg_flog = 5'd8;
++    logic [5:0]        cfg_hist = 6'd10;
++    logic              cfg_fen = 1'b0, cfg_inhist = 1'b1, cfg_use = 1'b1;
++    logic [CONF_W-1:0] cfg_conf_max = CONF_W'(7);
++`ifndef SYNTHESIS
++    initial begin
++        int v;
++        if ($value$plusargs("bp_mode=%d", v))   cfg_use      = (v != 0);
++        if ($value$plusargs("bp_glog=%d", v))   cfg_glog     = 5'(v);
++        if ($value$plusargs("bp_fen=%d", v))    cfg_fen      = (v != 0);
++        if ($value$plusargs("bp_flog=%d", v))   cfg_flog     = 5'(v);
++        if ($value$plusargs("bp_hist=%d", v))   cfg_hist     = 6'(v);
++        if ($value$plusargs("bp_conf=%d", v))   cfg_conf_max = CONF_W'((1 << v) - 1);
++        if ($value$plusargs("bp_inhist=%d", v)) cfg_inhist   = (v != 0);
++        $display("[fgshare_bp] mode=%0d glog=%0d hist=%0d filter=%0d flog=%0d conf_max=%0d inhist=%0d",
++                 cfg_use, cfg_glog, cfg_hist, cfg_fen, cfg_flog, cfg_conf_max, cfg_inhist);
++    end
++`endif
++    assign use_o = cfg_use;
++
++    // ------------------------------------------------------------ in-flight queue
++    logic [QDEPTH-1:0][CVA6Cfg.VLEN-1:0] q_pc;
++    logic [QDEPTH-1:0][META_W-1:0]       q_meta;
++    logic [QB-1:0]                       q_head, q_tail;
++    logic [QB:0]                         q_count;
++
++    logic [NPRED*META_W-1:0] p_meta;
++    logic [MAX_HIST-1:0]     arch_q, arch_d;
++
++    logic              res, head_ok, upd, fix;
++    logic [META_W-1:0] h_meta;
++    assign res     = resolved_branch_i.valid && (resolved_branch_i.cf_type == ariane_pkg::Branch);
++    assign h_meta  = q_meta[q_head];
++    assign head_ok = (q_count != 0) && (q_pc[q_head] == resolved_branch_i.pc);
++    assign upd     = res && head_ok;
++    assign fix     = upd && resolved_branch_i.is_mispredict;
++
++    // history after the resolved branch (what a flush restores)
++    always_comb begin
++        logic enters;
++        enters = 1'b1;
++        arch_d = arch_q;
++        if (upd) begin
++            enters = cfg_inhist || !h_meta[M_FILT];
++            arch_d = enters ? {h_meta[MAX_HIST-2:0], resolved_branch_i.is_taken}
++                            : h_meta[MAX_HIST-1:0];
++        end
++    end
++
++    always_ff @(posedge clk_i or negedge rst_ni) begin
++        if (!rst_ni) begin
++            q_head <= '0; q_tail <= '0; q_count <= '0; arch_q <= '0;
++        end else begin
++            arch_q <= arch_d;
++            if (flush_i || (res && !head_ok)) begin
++                q_head <= '0; q_tail <= '0; q_count <= '0;
++            end else begin
++                logic [QB-1:0] t;
++                logic [QB:0]   c;
++                t = q_tail;
++                c = q_count - (upd ? 1 : 0);
++                for (int i = 0; i < NPRED; i++)
++                    if (pred_valid_i[i] && pred_commit_i[i] && int'(c) < QDEPTH) begin
++                        q_pc[t]   <= pred_pc_i[i];
++                        q_meta[t] <= p_meta[i*META_W +: META_W];
++                        t = t + 1'b1;
++                        c = c + 1'b1;
++                    end
++                q_tail  <= t;
++                q_count <= c;
++                if (upd) q_head <= q_head + 1'b1;
++            end
++        end
++    end
++
++    fgshare_core #(
++        .PC_W(CVA6Cfg.VLEN), .PC_SHIFT(1), .NPRED(NPRED),
++        .MAX_G_LOG(MAX_G_LOG), .MAX_F_LOG(MAX_F_LOG), .MAX_HIST(MAX_HIST), .CONF_W(CONF_W)
++    ) i_core (
++        .clk(clk_i), .rst_n(rst_ni),
++        .cfg_glog, .cfg_fen, .cfg_flog, .cfg_hist, .cfg_conf_max, .cfg_inhist,
++        .pred_valid (pred_valid_i),
++        .pred_uncond('0),
++        .pred_pc    (pred_pc_i),
++        .pred_commit(pred_commit_i & {NPRED{!flush_i}}),
++        .pred_taken (pred_taken_o),
++        .pred_meta  (p_meta),
++        .fix_valid  (fix),
++        .fix_meta   (h_meta),
++        .fix_taken  (resolved_branch_i.is_taken),
++        .set_valid  (flush_i),
++        .set_ghr    (arch_d),
++        .upd_valid  (upd),
++        .upd_meta   (h_meta),
++        .upd_taken  (resolved_branch_i.is_taken),
++        .ghr_o      ()
++    );
++
++    assign ev_filtered_o    = upd && h_meta[M_FILT];
++    assign ev_filter_miss_o = upd && h_meta[M_FILT] && (h_meta[M_PRED] != resolved_branch_i.is_taken);
++    assign ev_desync_o      = res && !head_ok;
++endmodule
+diff --git a/core/frontend/fgshare_core.sv b/core/frontend/fgshare_core.sv
+new file mode 100755
+index 000000000..2bf54b9a9
+--- /dev/null
++++ b/core/frontend/fgshare_core.sv
+@@ -0,0 +1,206 @@
++// fgshare_core.sv - filtered gshare with NPRED predictions per cycle and runtime sizing.
++//
++// Same algorithm as src/rtl/src/filtered_gshare.sv (and gem5's FilteredGshareBP), changed
++// in two ways for use inside CVA6:
++//   1. NPRED predict ports per cycle. Port i sees the speculative history after ports
++//      0..i-1, which can only be used if they are all predicted not taken, so two
++//      branches in one fetch block are predicted as if they came one after the other.
++//   2. Table sizes, history length, confidence limit and filter on/off are inputs
++//      (cfg_*) under compile-time maxima (MAX_*). Unused table entries are never indexed,
++//      so a run with cfg_glog = g behaves exactly like a 2^g-entry table. One Verilator
++//      model then covers every configuration of a sweep. For synthesis, tie cfg_* to
++//      constants and set MAX_* to the same values.
++//
++// Interface, per cycle:
++//   predict : pred_valid[i]/pred_uncond[i]/pred_pc[i] -> pred_taken[i], pred_meta[i]
++//             (combinational). pred_commit[i] says the branch was accepted (consumed by
++//             the fetch queue): only then does the history shift. Accepted ports must
++//             be a prefix of the valid ones (0..k-1).
++//   fix     : a mispredicted branch resolved; history = shift(meta.ghr, real outcome).
++//   set     : load the history directly (pipeline flush without a mispredict).
++//   update  : a branch resolved/committed; trains the tables from its meta.
++// fix > set > predict for the history register.
++//
++// Meta layout (LSB first): ghr[MAX_HIST] | gidx[MAX_G_LOG] | fidx[MAX_F_LOG] | pred | filtered | uncond
++
++module fgshare_core #(
++    parameter int PC_W      = 64,
++    parameter int PC_SHIFT  = 1,
++    parameter int NPRED     = 2,
++    parameter int MAX_G_LOG = 14,
++    parameter int MAX_F_LOG = 13,
++    parameter int MAX_HIST  = 24,
++    parameter int CTR_BITS  = 2,
++    parameter int CONF_W    = 5,
++    // derived; do not override
++    parameter int FL        = (MAX_F_LOG > 0) ? MAX_F_LOG : 1,
++    parameter int META_W    = MAX_HIST + MAX_G_LOG + FL + 3
++) (
++    input  logic                    clk,
++    input  logic                    rst_n,
++
++    // runtime configuration (hold constant while running)
++    input  logic [4:0]              cfg_glog,      // 1..MAX_G_LOG
++    input  logic                    cfg_fen,       // filter present
++    input  logic [4:0]              cfg_flog,      // 0..MAX_F_LOG (2^cfg_flog filter entries)
++    input  logic [5:0]              cfg_hist,      // 1..MAX_HIST
++    input  logic [CONF_W-1:0]       cfg_conf_max,  // 2^conf_bits - 1
++    input  logic                    cfg_inhist,    // filtered branches enter the history
++
++    input  logic [NPRED-1:0]        pred_valid,
++    input  logic [NPRED-1:0]        pred_uncond,
++    input  logic [NPRED*PC_W-1:0]   pred_pc,
++    input  logic [NPRED-1:0]        pred_commit,
++    output logic [NPRED-1:0]        pred_taken,
++    output logic [NPRED*META_W-1:0] pred_meta,
++
++    input  logic                    fix_valid,
++    input  logic [META_W-1:0]       fix_meta,
++    input  logic                    fix_taken,
++
++    input  logic                    set_valid,
++    input  logic [MAX_HIST-1:0]     set_ghr,
++
++    input  logic                    upd_valid,
++    input  logic [META_W-1:0]       upd_meta,
++    input  logic                    upd_taken,
++
++    output logic [MAX_HIST-1:0]     ghr_o
++);
++    localparam int GE = 1 << MAX_G_LOG;
++    localparam int FE = 1 << FL;
++    localparam logic [CTR_BITS-1:0] CTR_MAX = {CTR_BITS{1'b1}};
++
++    localparam int M_GHR  = 0;
++    localparam int M_GIDX = M_GHR + MAX_HIST;
++    localparam int M_FIDX = M_GIDX + MAX_G_LOG;
++    localparam int M_PRED = M_FIDX + FL;
++    localparam int M_FILT = M_PRED + 1;
++    localparam int M_UNC  = M_FILT + 1;
++
++    // ------------------------------------------------------------------ state
++    logic [MAX_HIST-1:0] ghr;
++    logic [CTR_BITS-1:0] gctr  [0:GE-1];
++    logic                fdir  [0:FE-1];
++    logic [CONF_W-1:0]   fconf [0:FE-1];
++
++    initial begin
++        for (int i = 0; i < GE; i++) gctr[i] = '0;
++        for (int i = 0; i < FE; i++) begin
++            fdir[i]  = 1'b0;
++            fconf[i] = '0;
++        end
++    end
++
++    // ------------------------------------------------------------------ masks
++    logic [MAX_HIST-1:0]  hmask;
++    logic [MAX_G_LOG-1:0] gmask;
++    logic [FL-1:0]        fmask;
++    always_comb begin
++        hmask = '0;
++        for (int i = 0; i < MAX_HIST; i++) hmask[i] = (i < cfg_hist);
++        gmask = '0;
++        for (int i = 0; i < MAX_G_LOG; i++) gmask[i] = (i < cfg_glog);
++        fmask = '0;
++        for (int i = 0; i < FL; i++) fmask[i] = (i < cfg_flog);
++    end
++
++    // History bit i lands on index bit (i mod cfg_glog).
++    function automatic logic [MAX_G_LOG-1:0] fold(input logic [MAX_HIST-1:0] h,
++                                                   input logic [4:0] glog);
++        logic [MAX_G_LOG-1:0] f;
++        int j;
++        f = '0;
++        j = 0;
++        for (int i = 0; i < MAX_HIST; i++) begin
++            f[j] = f[j] ^ h[i];
++            j = (j + 1 == glog) ? 0 : j + 1;
++        end
++        fold = f;
++    endfunction
++
++    function automatic logic [MAX_HIST-1:0] shift_in(input logic [MAX_HIST-1:0] h,
++                                                     input logic t,
++                                                     input logic [MAX_HIST-1:0] m);
++        logic [MAX_HIST:0] tmp;
++        tmp = {h, t};
++        shift_in = tmp[MAX_HIST-1:0] & m;
++    endfunction
++
++    // ------------------------------------------------------------------ predict
++    // Port i is only used when ports 0..i-1 are predicted not taken (a taken branch ends
++    // the fetch block), so its history assumes exactly that: earlier branches shift in 0.
++    // This keeps port i's table read off the critical path of port i-1's prediction.
++    // The history register itself takes the real prediction of the last accepted port.
++    logic [MAX_HIST-1:0] h_chain [0:NPRED];   // history seen by port i
++    logic [MAX_HIST-1:0] h_next;              // history after the accepted ports
++    logic [NPRED-1:0]    p_filt;
++
++    always_comb begin
++        logic [PC_W-1:0]      pc;
++        logic [MAX_G_LOG-1:0] gidx;
++        logic [FL-1:0]        fidx;
++        logic                 pred, enters;
++        h_chain[0] = ghr;
++        h_next     = ghr;
++        pred_taken = '0;
++        pred_meta  = '0;
++        p_filt     = '0;
++        for (int i = 0; i < NPRED; i++) begin
++            pc   = pred_pc[i*PC_W +: PC_W];
++            gidx = (pc[PC_SHIFT +: MAX_G_LOG] ^ fold(h_chain[i], cfg_glog)) & gmask;
++            fidx = pc[PC_SHIFT +: FL] & fmask;
++            p_filt[i] = cfg_fen && !pred_uncond[i] && (fconf[fidx] == cfg_conf_max);
++            pred = pred_uncond[i] ? 1'b1
++                 : p_filt[i]      ? fdir[fidx]
++                 :                  gctr[gidx][CTR_BITS-1];
++            enters = cfg_inhist || !p_filt[i];
++            pred_taken[i] = pred;
++            pred_meta[i*META_W +: META_W] = {pred_uncond[i], p_filt[i], pred, fidx, gidx, h_chain[i]};
++            h_chain[i+1] = (pred_valid[i] && enters) ? shift_in(h_chain[i], 1'b0, hmask) : h_chain[i];
++            if (pred_valid[i] && pred_commit[i])
++                h_next = enters ? shift_in(h_chain[i], pred, hmask) : h_chain[i];
++        end
++    end
++
++    // ------------------------------------------------------------------ history
++    logic [MAX_HIST-1:0] f_ghr;
++    logic                f_enters;
++    assign f_ghr    = fix_meta[M_GHR +: MAX_HIST];
++    assign f_enters = cfg_inhist || fix_meta[M_UNC] || !fix_meta[M_FILT];
++
++    always_ff @(posedge clk or negedge rst_n) begin
++        if (!rst_n)          ghr <= '0;
++        else if (fix_valid)  ghr <= f_enters ? shift_in(f_ghr, fix_taken, hmask) : f_ghr;
++        else if (set_valid)  ghr <= set_ghr & hmask;
++        else                 ghr <= h_next;
++    end
++    assign ghr_o = ghr;
++
++    // ------------------------------------------------------------------ update
++    logic [MAX_G_LOG-1:0] u_gidx;
++    logic [FL-1:0]        u_fidx;
++    logic                 u_cond, u_wrong;
++    logic [CTR_BITS-1:0]  u_ctr;
++    logic [CONF_W-1:0]    u_conf;
++    assign u_gidx  = upd_meta[M_GIDX +: MAX_G_LOG];
++    assign u_fidx  = upd_meta[M_FIDX +: FL];
++    assign u_cond  = upd_valid && !upd_meta[M_UNC];
++    assign u_wrong = upd_meta[M_PRED] != upd_taken;
++    assign u_ctr   = gctr[u_gidx];
++    assign u_conf  = fconf[u_fidx];
++
++    always_ff @(posedge clk) begin
++        // gshare learns what the filter does not handle, plus the filter's mistakes
++        if (u_cond && (!upd_meta[M_FILT] || u_wrong))
++            gctr[u_gidx] <= upd_taken ? ((u_ctr == CTR_MAX) ? u_ctr : u_ctr + 1'b1)
++                                      : ((u_ctr == '0)      ? u_ctr : u_ctr - 1'b1);
++        // filter: count repeats of the last outcome; a direction change restarts it
++        if (u_cond && cfg_fen) begin
++            fdir[u_fidx]  <= upd_taken;
++            fconf[u_fidx] <= (fdir[u_fidx] == upd_taken)
++                           ? ((u_conf >= cfg_conf_max) ? cfg_conf_max : u_conf + 1'b1)
++                           : '0;
++        end
++    end
++endmodule
+diff --git a/core/frontend/frontend.sv b/core/frontend/frontend.sv
+index 026ae1387..916e92671 100644
+--- a/core/frontend/frontend.sv
++++ b/core/frontend/frontend.sv
+@@ -65,7 +65,9 @@ module frontend
+     // Handshake's valid between fetch and decode - ID_STAGE
+     output logic [CVA6Cfg.NrIssuePorts-1:0] fetch_entry_valid_o,
+     // Handshake's ready between fetch and decode - ID_STAGE
+-    input logic [CVA6Cfg.NrIssuePorts-1:0] fetch_entry_ready_i
++    input logic [CVA6Cfg.NrIssuePorts-1:0] fetch_entry_ready_i,
++    // fgshare predictor events: {desync, filter mispredict, filtered} - PERF_COUNTERS
++    output logic [2:0] bp_events_o
+ );
+ 
+   localparam type bht_update_t = struct packed {
+@@ -197,6 +199,40 @@ module frontend
+   end
+   ;
+ 
++  // Conditional-branch prediction actually used: stock BHT, or (with +define+FGSHARE_BP
++  // and +bp_mode=1) the filtered gshare, which predicts each slot from its own PC.
++  bht_prediction_t [CVA6Cfg.INSTR_PER_FETCH-1:0] bht_pred_sel;
++`ifdef FGSHARE_BP
++  logic [CVA6Cfg.INSTR_PER_FETCH-1:0] fg_taken, fg_valid, fg_commit;
++  logic fg_use;
++  for (genvar i = 0; i < CVA6Cfg.INSTR_PER_FETCH; i++) begin : gen_fg
++    assign fg_valid[i]  = instruction_valid[i] & (rvi_branch[i] | rvc_branch[i]);
++    assign fg_commit[i] = instr_queue_consumed[i];
++    assign bht_pred_sel[i] = fg_use ? bht_prediction_t'{valid: 1'b1, taken: fg_taken[i]}
++                                    : bht_prediction_shifted[i];
++  end
++  fgshare_bp #(
++      .CVA6Cfg     (CVA6Cfg),
++      .bp_resolve_t(bp_resolve_t)
++  ) i_fgshare_bp (
++      .clk_i,
++      .rst_ni,
++      .flush_i          (flush_i),
++      .pred_valid_i     (fg_valid),
++      .pred_pc_i        (addr),
++      .pred_commit_i    (fg_commit),
++      .pred_taken_o     (fg_taken),
++      .resolved_branch_i(resolved_branch_i),
++      .use_o            (fg_use),
++      .ev_filtered_o    (bp_events_o[0]),
++      .ev_filter_miss_o (bp_events_o[1]),
++      .ev_desync_o      (bp_events_o[2])
++  );
++`else
++  assign bht_pred_sel = bht_prediction_shifted;
++  assign bp_events_o  = '0;
++`endif
++
+   // for the return address stack it doesn't matter as we have the
+   // address of the call/return already
+   logic bp_valid;
+@@ -268,9 +304,9 @@ module frontend
+           ras_pop  = 1'b0;
+           ras_push = 1'b0;
+           // if we have a valid dynamic prediction use it
+-          if (bht_prediction_shifted[i].valid) begin
+-            taken_rvi_cf[i] = rvi_branch[i] & bht_prediction_shifted[i].taken;
+-            taken_rvc_cf[i] = rvc_branch[i] & bht_prediction_shifted[i].taken;
++          if (bht_pred_sel[i].valid) begin
++            taken_rvi_cf[i] = rvi_branch[i] & bht_pred_sel[i].taken;
++            taken_rvc_cf[i] = rvc_branch[i] & bht_pred_sel[i].taken;
+             // otherwise default to static prediction
+           end else begin
+             // set if immediate is negative - static prediction
+diff --git a/core/perf_counters.sv b/core/perf_counters.sv
+index 8ef2faf1e..590d7abba 100644
+--- a/core/perf_counters.sv
++++ b/core/perf_counters.sv
+@@ -57,6 +57,7 @@ module perf_counters
+     input  logic [NumPorts-1:0][CVA6Cfg.DCACHE_SET_ASSOC-1:0]miss_vld_bits_i,  //For Cache eviction (3ports-LOAD,STORE,PTW)
+     input logic i_tlb_flush_i,
+     input logic stall_issue_i,  //stall-read operands
++    input logic [2:0] bp_events_i,  // fgshare: {desync, filter mispredict, filtered}
+     input logic [31:0] mcountinhibit_i
+ );
+ 
+@@ -132,6 +133,11 @@ module perf_counters
+         5'b10100: events[i] = |int_event;  //Integer instructions
+         5'b10101: events[i] = |fp_event;  //Floating Point Instructions
+         5'b10110: events[i] = stall_issue_i;  //Pipeline bubbles
++        5'b10111: events[i] = resolved_branch_i.valid && resolved_branch_i.cf_type == ariane_pkg::Branch;  // Conditional branches resolved
++        5'b11000: events[i] = resolved_branch_i.valid && resolved_branch_i.cf_type == ariane_pkg::Branch && resolved_branch_i.is_mispredict;  // Conditional mispredicts
++        5'b11001: events[i] = bp_events_i[0];  // fgshare: filtered branches resolved
++        5'b11010: events[i] = bp_events_i[1];  // fgshare: filter mispredicts
++        5'b11011: events[i] = bp_events_i[2];  // fgshare: resolve/queue desync
+         default: events[i] = 0;
+       endcase
+     end
+diff --git a/corev_apu/tb/ariane_tb.cpp b/corev_apu/tb/ariane_tb.cpp
+index 3653eaa51..6eb45e024 100644
+--- a/corev_apu/tb/ariane_tb.cpp
++++ b/corev_apu/tb/ariane_tb.cpp
+@@ -53,7 +53,7 @@
+ // allow modulus.  You can also use a double, if you wish.
+ static vluint64_t main_time = 0;
+ 
+-static const char *verilog_plusargs[] = {"jtag_rbb_enable", "time_out", "debug_disable"};
++static const char *verilog_plusargs[] = {"jtag_rbb_enable", "time_out", "debug_disable", "elf_file", "tohost_addr", "bp_", "rvfi_trace"};
+ 
+ extern dtm_t* dtm;
+ extern remote_bitbang_t * jtag;
+diff --git a/corev_apu/tb/rvfi_tracer.sv b/corev_apu/tb/rvfi_tracer.sv
+index 4fb7e94eb..28834f105 100644
+--- a/corev_apu/tb/rvfi_tracer.sv
++++ b/corev_apu/tb/rvfi_tracer.sv
+@@ -40,7 +40,10 @@ module rvfi_tracer #(
+   string binary;
+   int f;
+   int unsigned SIM_FINISH;
++  // +rvfi_trace=0 turns off the per-instruction trace file (long performance runs)
++  int trace_en;
+   initial begin
++    if (!$value$plusargs("rvfi_trace=%d", trace_en)) trace_en = 1;
+     TOHOST_ADDR = '0;
+     f = $fopen($sformatf("trace_rvfi_hart_%h.dasm", HART_ID), "w");
+     if (!$value$plusargs("time_out=%d", SIM_FINISH)) SIM_FINISH = 2000000;
+@@ -113,19 +116,19 @@ module rvfi_tracer #(
+         logic dest_is_fp;
+         // Instruction information
+         if (rvfi_i[i].intr[2]) begin
+-           $fwrite(f, "core   INTERRUPT 0: 0x%h (0x%h) DASM(%h)\n",
++           if (trace_en) $fwrite(f, "core   INTERRUPT 0: 0x%h (0x%h) DASM(%h)\n",
+              pc64, rvfi_i[i].insn, rvfi_i[i].insn);
+         end
+         else begin
+-           $fwrite(f, "core   0: 0x%h (0x%h) DASM(%h)\n",
++           if (trace_en) $fwrite(f, "core   0: 0x%h (0x%h) DASM(%h)\n",
+              pc64, rvfi_i[i].insn, rvfi_i[i].insn);
+         end
+         // Destination register information
+         if (rvfi_i[i].insn[1:0] != 2'b11) begin
+-          $fwrite(f, "%h 0x%h (0x%h)",
++          if (trace_en) $fwrite(f, "%h 0x%h (0x%h)",
+             rvfi_i[i].mode, pc64, rvfi_i[i].insn[15:0]);
+         end else begin
+-          $fwrite(f, "%h 0x%h (0x%h)",
++          if (trace_en) $fwrite(f, "%h 0x%h (0x%h)",
+             rvfi_i[i].mode, pc64, rvfi_i[i].insn);
+         end
+         // Decode instruction to know if destination register is FP register.
+@@ -149,16 +152,16 @@ module rvfi_tracer #(
+         end
+ 
+         if (dest_is_fp) begin
+-          $fwrite(f, " f%d 0x%h", rvfi_i[i].rd_addr, rvfi_i[i].rd_wdata);
++          if (trace_en) $fwrite(f, " f%d 0x%h", rvfi_i[i].rd_addr, rvfi_i[i].rd_wdata);
+         end else if (rvfi_i[i].rd_addr != 0) begin
+-          $fwrite(f, " x%d 0x%h", rvfi_i[i].rd_addr, rvfi_i[i].rd_wdata);
++          if (trace_en) $fwrite(f, " x%d 0x%h", rvfi_i[i].rd_addr, rvfi_i[i].rd_wdata);
+           if (rvfi_i[i].mem_rmask != 0) begin
+-            $fwrite(f, " mem 0x%h", rvfi_i[i].mem_addr);
++            if (trace_en) $fwrite(f, " mem 0x%h", rvfi_i[i].mem_addr);
+           end
+         end
+         // Handle memory writes (including for AMO instructions which have both rd and mem_wmask)
+         if (rvfi_i[i].mem_wmask != 0) begin
+-          $fwrite(f, " mem 0x%h 0x%h", rvfi_i[i].mem_addr, rvfi_i[i].mem_wdata);
++          if (trace_en) $fwrite(f, " mem 0x%h 0x%h", rvfi_i[i].mem_addr, rvfi_i[i].mem_wdata);
+           if (TOHOST_ADDR != '0 &&
+               rvfi_i[i].mem_paddr == TOHOST_ADDR &&
+               rvfi_i[i].mem_wdata[0] == 1'b1) begin
+@@ -166,7 +169,7 @@ module rvfi_tracer #(
+             $display("*** [rvfi_tracer] INFO: Simulation terminated after %d cycles!\n", cycles);
+           end
+         end
+-        $fwrite(f, "\n");
++        if (trace_en) $fwrite(f, "\n");
+       end else begin
+         if (rvfi_i[i].trap) begin
+           case (rvfi_i[i].cause)
+@@ -186,9 +189,9 @@ module rvfi_tracer #(
+             32'hf: cause = "STORE_PAGE_FAULT";
+           endcase;
+           if (rvfi_i[i].insn[1:0] != 2'b11) begin
+-            $fwrite(f, "%s exception @ 0x%h (0x%h)\n", cause, pc64, rvfi_i[i].insn[15:0]);
++            if (trace_en) $fwrite(f, "%s exception @ 0x%h (0x%h)\n", cause, pc64, rvfi_i[i].insn[15:0]);
+           end else begin
+-            $fwrite(f, "%s exception @ 0x%h (0x%h)\n", cause, pc64, rvfi_i[i].insn);
++            if (trace_en) $fwrite(f, "%s exception @ 0x%h (0x%h)\n", cause, pc64, rvfi_i[i].insn);
+           end
+         end
+       end
+@@ -214,7 +217,7 @@ module rvfi_tracer #(
+     if (cycles > DEBUG_START && cycles < DEBUG_STOP)
+       for (int index = 0; index < 100; index++)
+         if (debug_previous[index] != debug[index])
+-          $fwrite(f, "%d %s %x\n", cycles, name[index], debug[index]);
++          if (trace_en) $fwrite(f, "%d %s %x\n", cycles, name[index], debug[index]);
+     debug_previous <= debug;
+   end
+ 
