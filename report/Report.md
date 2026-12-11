@@ -124,14 +124,44 @@ anomalies, limitations and next steps, and §17–§19 reproducibility, conclusi
 
 ## 2. Grading rubric coverage
 
-| Category (points) | Criteria | Where | Evidence |
-|----------------|---------------|-------|------------------------------------------------|
-| Literature / context review (20) | Relevant prior work; clear gap | §3 | Two-level and hybrid predictors, interference-reduction work (agree, bi-mode, skewed), the original PHT-update filter (Chang, Evers & Patt 1996), bias-free history and bias-based filtering, TAGE-SC-L; the gap: no storage-matched re-evaluation of update filtering against modern baselines, and no working gshare in gem5 v26 |
-| Problem definition and design clarity (40) | Question, scope, assumptions, baseline, approach | §4, §5 | One question; storage-matching rule with exact bit counts; baselines (bimodal, gshare, tournament, bi-mode) and upper reference (TAGE-SC-L 64KB); design of the filter and of the out-of-history variant; pre-experiment hypotheses (§5.6) |
-| Implementation / model / RTL rigor (45) | Credible model with correctness checks | §5.2, §5.5, §6, §12, §13 | gshare port validated against theory; `filter_size=0` equals gshare in unit tests and on all 13 gem5 workloads; unit tests with injected wrong-path branches under ASan/UBSan; checksums vs QEMU on all 908 runs; two flawed workloads found and fixed; RTL matched against the gem5 C++ model (48/48, plus 44/44 with wrong-path injection), 10/10 injected bugs caught, Yosys synthesis; integrated into the CVA6 core (88/88 golden vectors, equivalence test of the two-port design, 0 desyncs and QEMU checksums on all 120 runs); ASAP7 7 nm synthesis of all 9 two-port configurations with library-based timing (flip-flops = storage bits in each), and of CVA6's own BHT against each predictor with its branch queue; Cadence Genus/Innovus place and route with GDS of all 9 (post-route timing with wires, power). Gap: layouts not DRC-clean, power vectorless |
-| Quantitative analysis and insight (45) | Metrics, sensitivity, interpretation | §6–§11 | MPKI, accuracy, IPC, storage bits, filter internals, wrong-path lookups; sweeps of budget, filter size, confidence bits, history length, table size, depth, ROB; a mechanism for every loss; branch-vs-memory separation (r = 0.99 between Δcycles and Δmispredictions, L2 misses unchanged) |
-| Reproducibility and AI use (20) | GitHub, scripts, data, README, AI note | §17, §19 | One `make` target per step; resumable experiment runners; per-run CSVs, figures and the compressed raw output in the repository; environment snapshot; AI-use note with the division of work and the AI errors found |
-| Presentation and report quality (30) | Figures, narrative, limitations, lessons | All, §14–§16, §18 | 11 figures, a datapath diagram and an experiment timeline (all plots in `figures/`); hypothesis and outcome per experiment; open anomalies; limitations; next steps; lessons learned |
++----------------------------------------+----------------------+------------------------------------------------+
+| Category (points)                      | Where                | Evidence                                       |
++========================================+======================+================================================+
+| **Literature and gap** (20)            | §3                   | - Two-level, hybrid and interference work      |
+|                                        |                      | - Original update filter [8]                   |
+|                                        |                      | - Bias-free history [10], TAGE-SC-L            |
+|                                        |                      | - Gap: no storage-matched re-test              |
+|                                        |                      | - Gap: no working gshare in gem5 v26           |
++----------------------------------------+----------------------+------------------------------------------------+
+| **Problem and design** (40)            | §4, §5               | - One question, clear scope                    |
+|                                        |                      | - Storage matched to the bit                   |
+|                                        |                      | - Four baselines plus TAGE-SC-L                |
+|                                        |                      | - Filter and nh designs                        |
+|                                        |                      | - Hypotheses before the runs                   |
++----------------------------------------+----------------------+------------------------------------------------+
+| **Implementation rigor** (45)          | §5, §6, §12, §13     | - gshare port checked against theory           |
+|                                        |                      | - `filter_size=0` equals gshare                |
+|                                        |                      | - QEMU checksums on all 1,028 runs             |
+|                                        |                      | - RTL matches gem5 (48/48)                     |
+|                                        |                      | - 10/10 injected bugs caught                   |
+|                                        |                      | - Runs in CVA6, 0 desyncs                      |
+|                                        |                      | - ASAP7 layouts of all 9 configurations        |
++----------------------------------------+----------------------+------------------------------------------------+
+| **Analysis and insight** (45)          | §6–§11               | - MPKI, IPC, storage bits                      |
+|                                        |                      | - Seven parameter sweeps                       |
+|                                        |                      | - A mechanism for every loss                   |
+|                                        |                      | - Losses traced to branches, not memory        |
++----------------------------------------+----------------------+------------------------------------------------+
+| **Reproducibility and AI use** (20)    | §17, §19             | - One `make` target per step                   |
+|                                        |                      | - Per-run CSVs and raw output in the repo      |
+|                                        |                      | - Environment snapshot                         |
+|                                        |                      | - AI-use note with AI errors found             |
++----------------------------------------+----------------------+------------------------------------------------+
+| **Presentation** (30)                  | All, §14–§16, §18    | - 15 figures                                   |
+|                                        |                      | - Hypothesis and outcome per experiment        |
+|                                        |                      | - Anomalies and limitations                    |
+|                                        |                      | - Next steps and lessons                       |
++----------------------------------------+----------------------+------------------------------------------------+
 
 ## 3. Related work and the gap
 

@@ -97,6 +97,9 @@ def main():
                           input=md, capture_output=True, text=True, check=True).stdout
     # the rubric table fills a page: start it on a fresh one
     body = body.replace("\\subsection{2. Grading rubric", "\\clearpage\n\\subsection{2. Grading rubric", 1)
+    # tables with bulleted cells (the rubric): a thin rule and a little space between rows
+    body = re.sub(r"(\\end\{itemize\}\n\\end\{minipage\} \\\\\n)(?!\\end\{longtable\})",
+                  r"\1\\midrule\\noalign{}\n", body)
     for k, v in UNICODE.items():
         body = body.replace(k, v)
     body = re.sub(r"\\textasciitilde(\{\})?", lambda m: r"$\sim$", body)
