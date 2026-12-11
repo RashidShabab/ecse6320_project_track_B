@@ -12,11 +12,9 @@ Tested in gem5 (RISC-V), in the CVA6 core's RTL, and on ASAP7 7 nm cells through
 
 ## Report
 
-- [Report.pdf](report/Report.pdf)
-- [Report.tex](report/Report.tex) (LaTeX source)
-- [Report.md](report/Report.md) (Markdown; `make report` rebuilds the other two)
-- [Proposal](docs/PROPOSAL.md) and [lab notes](docs/NOTES.md) (setup problems, validation, every
-  experiment's results and open questions)
+| Project | Topic | Platform | Report |
+|---|---|---|---|
+| Track B | Filtering biased branches out of gshare (Topic 4: branch prediction) | gem5 v26 (RISC-V O3), CVA6 RTL (Verilator), ASAP7 7 nm (Genus/Innovus) | [PDF](report/Report.pdf) |
 
 ## AI use
 
