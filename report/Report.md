@@ -25,20 +25,6 @@
 
 </div>
 
-## Abstract
-
-gshare shares one table of counters among all conditional branches, so strongly biased branches occupy entries and
-alias with the history-dependent branches that need them. This report asks whether, at a fixed number of predictor
-bits, it pays to spend part of the budget on a small per-branch bias filter that keeps such branches out of the gshare
-table. I ported gshare to gem5 v26, added a storage-matched filtered gshare, and compared the two at four budgets
-(520 bits to 32 Kbit) on 13 RISC-V microbenchmarks (908 gem5 runs). I then built the predictor in SystemVerilog,
-integrated it into the CVA6 core (120 RTL runs), and synthesized, placed and routed it on ASAP7 7 nm cells. On the
-workload mean, the filter loses at every budget, in gem5 (e.g. 25.51 vs 20.90 MPKI at 4,096 counters) and in CVA6
-(r = 0.986 between the two models). It removes the aliasing it was designed for, but it also takes over branches that
-are biased *and* correlated, which gshare had predicted from the history. Its hardware cost is small: after place and
-route, its area, power and predict delay are within −11 % to +3 % of gshare's. The workloads have only tens of static
-branches, so the results explain mechanisms rather than predict gains on large programs.
-
 ## Table of contents
 
 1. [Introduction](#1-introduction)
