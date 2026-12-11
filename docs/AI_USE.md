@@ -18,8 +18,9 @@ project folder.
 - **CVA6 (`src/cva6/`):** the two-port, runtime-sized predictor, the CVA6 glue and branch queue, the
   frontend, performance-counter and testbench changes, the bare-metal runtime, the sweep runner,
   parser and plots; it found the two-port logic-depth problem and wrote the equivalence test.
-- **Physical design (`src/cva6/pd/`):** the Cadence Genus/Innovus flow (run by me on the ECSE server; it
-  fixed the flow after the first run and summarized the reports) and the Yosys ASAP7 flow with its
+- **Physical design (`src/cva6/pd/`):** the Cadence Genus/Innovus flow (run by me on the ECSE server, where I
+  chose the Innovus routing settings; it fixed the flow after the first run and summarized the
+  reports) and the Yosys ASAP7 flow with its
   timing script, which it ran for all 9 configurations.
 - **Documents:** drafts of the report, the READMEs and the lab notes.
 
