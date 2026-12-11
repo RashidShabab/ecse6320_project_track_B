@@ -18,7 +18,7 @@ Tested in gem5 (RISC-V), in the CVA6 core's RTL, and on ASAP7 7 nm cells through
 
 ## AI use
 
-- [AI-use note](report/Report.md#19-ai-use-note) (report §19; summary in [docs/AI_USE.md](docs/AI_USE.md))
+- [AI-use note](report/Report.md#19-ai-use-note) (report §19)
 
 ## How to reproduce
 
@@ -132,7 +132,7 @@ while keeping filtered branches out of the history costs about 30 % in clock spe
 | `figures/` | All plots |
 | `env/` | System snapshots |
 | `report/` | Report (Markdown, LaTeX, PDF) |
-| `docs/` | Proposal, lab notes, AI-use note |
+| `docs/` | Proposal, lab notes |
 
 ## Experiments
 
