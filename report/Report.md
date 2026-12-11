@@ -16,10 +16,10 @@
 <div class="cover-page" align="center">
 
 <h2>ECSE 6320</h2>
-<p>Advanced Computer Systems</p>
+<p>Advanced Computer Systems · Track B</p>
 <br><br>
-<h1>Track B: Filtering Biased Branches out of gshare</h1>
-<p>A storage-matched study in gem5 (RISC-V), with an RTL implementation in the CVA6 core</p>
+<h1>Filtering Biased Branches out of gshare</h1>
+<p>A storage-matched study in gem5 (RISC-V), with RTL in the CVA6 core and an ASAP7 7 nm layout</p>
 <br><br>
 <p>Submitted by Rashid Shabab</p>
 
@@ -50,20 +50,47 @@
 
 ## 1. Introduction
 
-A gshare predictor indexes one table of 2-bit counters with the branch address XOR the global history. Every
-conditional branch trains that table, including the many branches that almost always go the same way. Those easy
-branches occupy entries and alias with the hard, history-dependent branches, and the damage should grow as the table
-shrinks. This project asks: **with the total predictor storage held fixed, does it pay to spend part of it on a small
-per-PC bias filter, so that strongly biased branches stop training the gshare table?**
+A pipelined processor fetches instructions long before it knows where a branch goes, so it guesses. A wrong guess
+discards everything fetched after the branch. On the out-of-order core simulated here that costs about 9 cycles per
+misprediction, and every extra front-end stage adds one more (§8). The direction predictor, which guesses taken or
+not taken for each conditional branch, is a small table that must answer in the fetch cycle. Its size is limited by
+area and by how far its signals can travel in one cycle, not by what would be ideal. The question for a designer is
+therefore never only "which predictor is most accurate" but "which is most accurate **for a given number of bits**".
 
-I ported gem5's gshare to the gem5 v26 predictor interface (upstream's version can no longer be attached to a CPU),
-added a new predictor, `FilteredGshareBP`, and compared the two at four equal storage budgets on 13 RISC-V
-microbenchmark variants, each with a predicted outcome written down before it ran. Around that main experiment I
-validated the setup against theory, compared nine existing gem5 predictors, swept table size, history length,
-pipeline depth and ROB size, and built the predictor in SystemVerilog, checked it against the gem5 model and
-synthesized it with Yosys. Finally I built the predictor into the frontend of CVA6, an open-source RV64GC core,
-and ran the same workloads on its cycle-accurate RTL model. In all, 908 gem5 runs and 120 CVA6 runs; every run's
-output checksum matches QEMU.
+gshare [3] is the classic answer for a small budget. It keeps one table of 2-bit counters and indexes it with the
+branch address XORed with the recent global history, so one counter can learn how a branch behaves after a
+particular pattern of earlier branches. The table is shared, though: every conditional branch trains it. That
+includes the many branches that go the same way almost every time, such as loop back-edges and error checks. These
+easy branches need no history at all, yet they occupy counters and alias with the hard, history-dependent branches
+that do. The damage should grow as the table shrinks.
+
+Chang, Evers and Patt [8] proposed the obvious fix in 1996: detect strongly biased branches and stop them from
+updating the shared table. Later work moved biased branches out of the history as well [10]. But these schemes were
+judged against predictors of their time and on benchmarks with thousands of static branches, and the filter's own
+storage was rarely charged against it. This project asks a narrower question: **with the total predictor storage
+held fixed, does it pay to spend part of it on a small per-branch bias filter, so that strongly biased branches stop
+training the gshare table?** If a plain gshare twice the size does as well, the filter is not worth its bits.
+
+To answer it, I:
+
+- **ported gem5's gshare** to the gem5 v26 predictor interface (the upstream version can no longer be attached to a
+  CPU), and added a new predictor, `FilteredGshareBP`, with an option to keep filtered branches out of the history
+  (*nh*);
+- **compared the two at four equal storage budgets** (520 bits to 32 Kbit) on 13 RISC-V microbenchmark variants, each
+  with a predicted outcome written down before it ran;
+- **set the result in context:** validated the setup against theory, compared nine existing gem5 predictors, and
+  swept table size, history length, pipeline depth and ROB size;
+- **built the predictor in SystemVerilog**, checked it against the gem5 model, and **integrated it into the frontend
+  of CVA6** [17], an open-source RV64GC core, where it ran the same workloads on the cycle-accurate RTL model;
+- **measured its hardware cost** on ASAP7 7 nm cells [18], first with Yosys and then through Cadence Genus and
+  Innovus to a routed layout, and against CVA6's own branch predictor.
+
+In all, 908 gem5 runs and 120 CVA6 runs; every run's output checksum matches QEMU.
+
+**The short answer is no.** At every budget, in gem5 and in CVA6, the filtered gshare mispredicts more than a plain
+gshare of the same size. It fixes the one case it was built for, two branches aliasing in a tiny table, but fails on
+a more common one: branches that are biased *and* correlated with history, which gshare had predicted perfectly. The
+filter is cheap in hardware, so the problem is accuracy, not cost.
 
 | Question | Result | Setting |
 |---|---|---|
@@ -100,6 +127,13 @@ These were the main findings:
   speed, while the nh variant is about 30 % slower; placed and routed with Innovus, every register path meets 2 GHz, the
   same-cycle predict path sets the clock (0.9–1.9 GHz), and fgshare stays level with gshare. Against CVA6's own 384-bit BHT, the real cost is the branch queue
   that training at resolve needs: the cheapest history predictor is 5.2× the BHT's area, mostly queue.
+
+**How this report is organized.** §3 reviews related work and the gap this project addresses, and §4 defines the
+question and the predictor. §5 describes the simulated system, the workloads and the correctness checks. §6–§8
+validate the setup and measure table size and misprediction cost with existing predictors. §9 is the main
+experiment, filtered gshare against gshare at equal storage, and §10–§11 test history length and whether the changes
+come from branches. §12–§13 take the predictor to RTL, into the CVA6 core and onto ASAP7 cells. §14–§16 cover
+anomalies, limitations and next steps, and §17–§19 reproducibility, conclusions and the AI-use note.
 
 ## 2. Grading rubric coverage
 
@@ -778,9 +812,9 @@ switching activity (0.2), clock tree included.
   enclosure on V3 and V5, the rest spacing. `verifyConnectivity` finds no open signal net, only stubs on the power
   rails. The numbers above are valid for comparing the configurations; the layouts are not tape-out ready.
 
-![ASAP7 layout of gshare 1K](../figures/asap7_layout_g1024.png)
+![ASAP7 layouts of gshare 1K and fgshare 1K](../figures/asap7_layout_1024.png)
 
-<p class="figure-caption">Figure 13. Routed ASAP7 layout of gshare with 1,024 counters (core 2,002 µm², about 45 × 45 µm). Inputs on the left, outputs on the right, clock and reset at the top.</p>
+<p class="figure-caption">Figure 13. Routed ASAP7 layouts at the same storage (2,058 bits): gshare with 1,024 counters (core 2,002 µm²) and fgshare with 512 counters and a 256-entry filter (core 2,015 µm²), each about 45 × 45 µm. Inputs on the left, outputs on the right, clock and reset at the top.</p>
 
 ### 13.5 Against CVA6's own predictor
 

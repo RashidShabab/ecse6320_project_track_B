@@ -187,7 +187,7 @@ to GDS; 4x-scaled LEF/Quantus, areas divided by 16. `python3 collect.py` →
 - **Area check:** Innovus cell area is 1.10–1.29x the Genus area (buffers, timing repair, clock
   tree), which confirms the 16x scale correction; density after route 66–77 %.
 
-![g1024 layout](../../../figures/asap7_layout_g1024.png)
+![g1024 and fg1024 layouts](../../../figures/asap7_layout_1024.png)
 
 ## Things to know
 
