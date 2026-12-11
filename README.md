@@ -73,6 +73,13 @@ The five sweeps are 908 gem5 runs, about 3 hours with 14 runs in parallel. Run l
 `results/processed/`, which is committed. The Genus/Innovus reports and logs are in
 `results/raw_pd_20261210.tar.xz`; step 10 needs only Python and Pillow.
 
+## Experiment timeline
+
+![Experiments in chronological order](figures/experiment_timeline.png)
+
+*Every experiment in the order it was run (report Figure 15). Solid boxes completed; dashed boxes were superseded
+or stopped. Arrows mark a result that led to the next run.*
+
 ## Repository layout
 
 | Path | Contents |
