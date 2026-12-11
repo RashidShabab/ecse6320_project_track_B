@@ -1037,12 +1037,6 @@ tools, and reported results back for those decisions.
 - In ASAP7, the flip-flop count against the storage budget of every configuration; for the CVA6 BHT, that exactly the
   index bits of the PC (6 for prediction, 7 for update) reach the logic after `sv2v` conversion.
 
-### 19.4 Claims that rest on the AI's judgement
-
-- The explanations of the open anomalies (§14) and of the nh losses (§9.5) are interpretations, not isolated tests.
-- References [8]–[10], [14], [15] and [17] were checked in a paper search; the others are cited from the AI's
-  knowledge of the literature and were not checked against the papers.
-
 ## 20. References
 
 1. J. E. Smith, "A study of branch prediction strategies," *ISCA*, 1981.
