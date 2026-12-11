@@ -65,9 +65,15 @@ def pnr(d):
     b = re.search(r"^Beginpoint:\s*(\S+)", tim, re.M)
     e = re.search(r"^Endpoint:\s*(\S+)", tim, re.M)
     io = bool(b and e and "/" not in b.group(1) and "/" not in e.group(1))
+    # Register-to-register setup WNS: the reg2reg column of the last "Setup mode" table in
+    # innovus.log (report_timing above lists only the worst paths, all port to port here).
+    r2r = None
+    for m in re.finditer(r"Setup mode\s*\|\s*all\s*\|\s*reg2reg\s*\|.*?WNS \(ns\):\|\s*(-?[\d.]+)\s*\|\s*(-?[\d.]+)",
+                         text(d.parent / "innovus.log"), re.S):
+        r2r = round(float(m.group(2)) * 1000, 1)
     f = 1.0 / scale ** 2
     return dict(pnr_core_um2=core * f if core else None, pnr_cell_um2=std * f if std else None,
-                pnr_setup_slack_ps=slack, pnr_hold_slack_ps=hold, pnr_power_mw=pwr,
+                pnr_setup_slack_ps=slack, pnr_reg2reg_slack_ps=r2r, pnr_hold_slack_ps=hold, pnr_power_mw=pwr,
                 pnr_internal_mw=pint, pnr_switching_mw=psw, pnr_leakage_mw=pleak,
                 pnr_density=round(std / core, 3) if std and core else None,
                 worst_path=(f"{b.group(1)} -> {e.group(1)}" if b and e else None), io_path=io, drc=drc,
@@ -76,7 +82,7 @@ def pnr(d):
 
 rows = []
 for cfg in ORDER + sorted(p.name for p in B.glob("*") if p.is_dir() and p.name not in ORDER):
-    if not (B / cfg).is_dir():
+    if not (B / cfg / "syn").is_dir():   # skip build/yosys, build/cva6_sv2v
         continue
     r = dict(cfg=cfg, period_ps=PERIOD, **genus(B / cfg / "syn"), **pnr(B / cfg / "pnr"))
     s = r["pnr_setup_slack_ps"] if r["pnr_setup_slack_ps"] is not None else r["syn_slack_ps"]

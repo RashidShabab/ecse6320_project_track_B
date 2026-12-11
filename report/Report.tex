@@ -117,8 +117,11 @@ stage} & \texttt{compare}, \texttt{penalty} \\
 Hardware cost of the filter & At equal storage within
 $\sim$1 \% of gshare in cells and LUTs, but 8--14
 logic levels deeper on a 7-series FPGA. In ASAP7 7 nm (two
-ports): $-$0.3 to +4.8 \% area, same clock; nh
-$\sim$30 \% slower & Yosys 0.71, ASAP7 \\
+ports, Yosys): $-$0.3 to +4.8 \% area, same clock; nh
+$\sim$30 \% slower. After place and route
+(Innovus): fgshare $-$11 \% to +3 \% in area, power and
+predict delay; nh up to 47 \% slower (1K) & Yosys 0.71,
+ASAP7, Genus/Innovus \\
 Cost against CVA6's own predictor & With the branch queue
 needed to train at resolve, the cheapest history predictor
 is \textbf{5.2$\times$ the BHT's area} (2,284 vs 438 \textmu{}m²), 85 \% of
@@ -177,10 +180,12 @@ These were the main findings:
   until the second slot's history was decoupled. In ASAP7 7
   nm cells the filter costs at most $\sim$5 \% area
   and no clock speed, while the nh variant is about 30 \%
-  slower. Against CVA6's own 384-bit BHT, the real cost is
-  the branch queue that training at resolve needs: the
-  cheapest history predictor is 5.2$\times$ the BHT's area, mostly
-  queue.
+  slower; placed and routed with Innovus, every register
+  path meets 2 GHz, the same-cycle predict path sets the
+  clock (0.9--1.9 GHz), and fgshare stays level with gshare.
+  Against CVA6's own 384-bit BHT, the real cost is the
+  branch queue that training at resolve needs: the cheapest
+  history predictor is 5.2$\times$ the BHT's area, mostly queue.
 \end{itemize}
 
 \clearpage
@@ -234,8 +239,9 @@ two-port design, 0 desyncs and QEMU checksums on all 120
 runs); ASAP7 7 nm synthesis of all 9 two-port configurations
 with library-based timing (flip-flops = storage bits in
 each), and of CVA6's own BHT against each predictor with its
-branch queue. Gap: Cadence Genus/Innovus flow written but
-not run, so no wires or power \\
+branch queue; Cadence Genus/Innovus place and route with GDS
+of all 9 (post-route timing with wires, power). Gap: layouts
+not DRC-clean, power vectorless \\
 Quantitative analysis and insight (45) & Metrics,
 sensitivity, interpretation & §6--§11 & MPKI, accuracy, IPC,
 storage bits, filter internals, wrong-path lookups; sweeps
@@ -1497,11 +1503,11 @@ the gshare table pays for it, and cell and LUT counts are
 within $\sim$1 \%. It does lengthen the FPGA
 predict path by 8--14 levels (the saturation check and the
 output multiplexer sit after the filter read). Depth here is
-a Yosys cell count, not a timing result; Cadence Genus
-scripts are included but were not run (§15). The hardware
-result therefore agrees with the simulation: the filter is
-cheap in area, but it buys nothing in accuracy on these
-workloads and may cost cycle time.
+a Yosys cell count, not a timing result; §13.4 times the
+same design on ASAP7 cells, after place and route. The
+hardware result therefore agrees with the simulation: the
+filter is cheap in area, but it buys nothing in accuracy on
+these workloads and may cost cycle time.
 
 \subsection{13. Filtered gshare in the CVA6
 core}\label{filtered-gshare-in-the-cva6-core}
@@ -1801,10 +1807,137 @@ nh 4K & 8,204 & 8,204 & 5,517.7 & $-$0.2 \% & 1,110 & 1,149 &
   the logic-depth cost of §13.2.
 \end{itemize}
 
-A Cadence Genus $\rightarrow$ Innovus $\rightarrow$ GDS flow for the same
-configurations (\texttt{src/cva6/pd/run\_pd.sh}) adds wires,
-clock tree and placement. It is written and dry-run tested
-but has not been run with the real tools (§15).
+\textbf{Place and route (Cadence Genus + Innovus).} The same
+9 configurations were then synthesized with Genus and
+placed, clock-tree synthesized and routed with Innovus 25.13
+on ASAP7 (RVT, typical corner, ASAP7's 4$\times$-scaled LEF and
+Quantus files, 60 \% initial utilization, routing on
+M2--M6), and a GDS was written for each
+(\texttt{src/cva6/pd/run\_pd.sh}, results in
+\texttt{results/processed/asap7\_innovus.csv}, reports in
+\texttt{results/raw\_pd\_20261210.tar.xz}). The target is
+500 ps (2 GHz). As in CVA6's fetch stage, the predict path
+is combinational from the PC inputs to the prediction
+outputs; the constraints leave it 55 \% of the cycle (20 \%
+input delay, 20 \% output delay, 5 \% clock uncertainty),
+i.e.~275 ps. Timing is post-route with extracted wires.
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 16\tabcolsep) * \real{0.1111}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 16\tabcolsep) * \real{0.1111}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 16\tabcolsep) * \real{0.1111}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 16\tabcolsep) * \real{0.1111}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 16\tabcolsep) * \real{0.1111}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 16\tabcolsep) * \real{0.1111}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 16\tabcolsep) * \real{0.1111}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 16\tabcolsep) * \real{0.1111}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 16\tabcolsep) * \real{0.1111}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Config
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Cell area after route (\textmu{}m²)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+vs gshare
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Predict path (ps)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+vs gshare
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Max clock (GHz)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Register paths: slack (ps)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Power (mW)
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+vs gshare
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+gshare 256 & 339.1 & --- & 328 & --- & 1.68 & +44 & 1.66 &
+--- \\
+fgshare 256 & 349.5 & +3.1 \% & 292 & $-$11 \% & 1.89 & +66 &
+1.65 & $-$0.5 \% \\
+nh 256 & 376.5 & +11.0 \% & 331 & +1 \% & 1.66 & +52 & 1.69
+& +2.3 \% \\
+gshare 1K & 1,425.0 & --- & 408 & --- & 1.35 & +47 & 7.07 &
+--- \\
+fgshare 1K & 1,403.9 & $-$1.5 \% & 387 & $-$5 \% & 1.42 & +27 &
+6.57 & $-$7.1 \% \\
+nh 1K & 1,668.1 & +17.1 \% & 599 & +47 \% & 0.92 & +43 &
+8.28 & +17.2 \% \\
+gshare 4K & 7,147.2 & --- & 552 & --- & 1.00 & +17 & 27.02 &
+--- \\
+fgshare 4K & 6,482.3 & $-$9.3 \% & 526 & $-$5 \% & 1.05 & +6 &
+25.18 & $-$6.8 \% \\
+nh 4K & 6,649.2 & $-$7.0 \% & 558 & +1 \% & 0.99 & +49 & 26.22
+& $-$3.0 \% \\
+\end{longtable}
+
+``Predict path'' is the worst input-to-output delay (input
+pin to \texttt{pred\_taken} or \texttt{pred\_meta}); max
+clock is the clock at which it fits in 55 \% of the cycle.
+Power is Innovus's vectorless estimate at 2 GHz and 0.7 V
+with its default switching activity (0.2), clock tree
+included.
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Every register-to-register path meets 2 GHz} in
+  all 9 layouts (slack +6 to +66 ps), and so does every hold
+  check. Only the same-cycle predict path misses: Genus met
+  its 275 ps budget in 5 of the 9 configurations, but after
+  routing it is 292--599 ps in all 9. The predictor's clock
+  is therefore set by the predict path, at 0.9--1.9 GHz, and
+  it falls as the table grows (gshare 1.68 $\rightarrow$ 1.35 $\rightarrow$ 1.00
+  GHz).
+\item
+  \textbf{fgshare is no worse than gshare after place and
+  route}: its predict path is 5--11 \% shorter, its area
+  $-$9.3 \% to +3.1 \% and its power $-$7 \% to $-$0.5 \%. This is
+  a little more favourable than the wire-less Yosys result
+  above (where fgshare's 4K predict path was 19 \% longer);
+  with one run per configuration, differences of 5--10 \%
+  between configurations are within what the tools'
+  optimization alone can produce, so the conclusion is ``the
+  same'', not ``better''.
+\item
+  \textbf{nh is the expensive variant only at 1K} here (+47
+  \% predict path, +17 \% area and power). At 256 and 4K,
+  Genus and Innovus bring its predict path within about 1 \%
+  of gshare's. Genus already missed timing on nh 1K ($-$122
+  ps), so this is where the serial filter lookup of §13.2
+  costs most; the Yosys numbers above show the cost at every
+  size.
+\item
+  \textbf{Area:} routing, buffering and timing repair add
+  10--29 \% to the Genus cell area; final cell density is
+  66--77 \%. Genus's own areas differ from the Yosys/ABC
+  areas above by $-$15 \% to +6 \%.
+\item
+  \textbf{Power} grows with the flip-flops (about 3.3 mW per
+  1,000 at 2 GHz): internal 52--57 \%, switching 43--48 \%,
+  leakage about 0.02 \% at RVT and the typical corner.
+\item
+  \textbf{The layouts are not DRC-clean:}
+  \texttt{verify\_drc} finds 620 (256) to 30,133 (4K)
+  violations, 95--98 \% of them via enclosure on V3 and V5,
+  the rest spacing. \texttt{verifyConnectivity} finds no
+  open signal net, only stubs on the power rails. The
+  numbers above are valid for comparing the configurations;
+  the layouts are not tape-out ready.
+\end{itemize}
+
+\begin{figure}
+\centering
+\includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/asap7_layout_g1024.png}
+\caption{Figure 13. Routed ASAP7 layout of gshare with 1,024
+counters (core 2,002 \textmu{}m², about 45 $\times$ 45 \textmu{}m). Inputs on the
+left, outputs on the right, clock and reset at the top.}
+\end{figure}
 
 \subsubsection{13.5 Against CVA6's own
 predictor}\label{against-cva6s-own-predictor}
@@ -2011,11 +2144,11 @@ questions}\label{anomalies-and-open-questions}
   \textbf{RTL:} single-cycle combinational table read (suits
   small tables); one branch in flight in the standalone
   testbench (the CVA6 runs exercise many in flight); Yosys
-  depth is not timing. The Genus/Innovus flow for ASAP7 is
-  written but has not been run. The ASAP7 numbers of §13.4
-  come from Yosys/ABC and a simple timing script without
-  wires, so they are optimistic, and there are no power
-  numbers.
+  depth is not timing. The ASAP7 layouts of §13.4 are not
+  DRC-clean (via-enclosure violations), have follow-pin
+  power rails only, and their power is a vectorless estimate
+  (default switching activity), not one from simulated
+  activity; one place-and-route run per configuration.
 \item
   \textbf{CVA6 scope.} Bare-metal runs of the same kernels
   on one in-order core configuration; only the direction
@@ -2059,9 +2192,10 @@ questions}\label{anomalies-and-open-questions}
   \textbf{Explain the open anomalies} of §14 by tracing
   indices for the affected branches.
 \item
-  \textbf{Fix the squash-cycle statistic}, and run the ASAP7
-  Genus/Innovus flow (\texttt{src/cva6/pd/}) for timing,
-  area and power of each configuration.
+  \textbf{Fix the squash-cycle statistic}; clean the
+  via-enclosure DRCs of the ASAP7 layouts, and estimate
+  their power with switching activity from the CVA6 runs
+  instead of the default.
 \item
   \textbf{Shrink the CVA6 branch queue} (a short PC tag
   instead of the full 64-bit PC) and pipeline its training
@@ -2092,17 +2226,19 @@ Every experiment's per-run results are in
 (one row per run, with the checksum check and storage bits),
 the sweep logs in \texttt{results/logs/}, and the figures in
 \texttt{figures/}. Raw gem5 output (785 MB) is in the
-repository as \texttt{results/raw\_20261210.tar.xz} (12 MB);
-for CVA6 only each run's console output is kept (the
-testbench's instruction traces, 141 GB, were deleted). The
-full layout is in the README. Figure 13 shows every
-experiment in the order it was run, including the runs that
-were superseded and why.
+repository as \texttt{results/raw\_20261210.tar.xz} (12 MB),
+and the Genus/Innovus reports and logs as
+\texttt{results/raw\_pd\_20261210.tar.xz}; for CVA6 only
+each run's console output is kept (the testbench's
+instruction traces, 141 GB, were deleted). The full layout
+is in the README. Figure 14 shows every experiment in the
+order it was run, including the runs that were superseded
+and why.
 
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{report_figures/experiment_timeline.png}
-\caption{Figure 13. Experiments in chronological order.
+\caption{Figure 14. Experiments in chronological order.
 Solid boxes completed; dashed boxes were superseded or
 stopped. Arrows mark a result that led to the next run.}
 \end{figure}
@@ -2214,12 +2350,14 @@ parser and plots; found and fixed the two-port depth problem
 (dropped the 16 K budget and \texttt{ptrchase}); chose 10
 parallel runs; approved the counting-sort setup for
 \texttt{sorted} \\
-Physical design & Wrote the Cadence flow (not run) and the
-Yosys ASAP7 flow with its timing script; ran the 9
-syntheses, and the CVA6 BHT and queued-predictor syntheses
-with \texttt{sv2v} & Chose ASAP7 as the cell library and the
-predictor block (not all of CVA6) as the scope; asked for
-the comparison with CVA6's own BHT \\
+Physical design & Wrote the Cadence Genus/Innovus flow and
+fixed it after the first run, and the Yosys ASAP7 flow with
+its timing script; ran the 9 Yosys syntheses, and the CVA6
+BHT and queued-predictor syntheses with \texttt{sv2v};
+parsed and summarized the Innovus reports & Chose ASAP7 as
+the cell library and the predictor block (not all of CVA6)
+as the scope; asked for the comparison with CVA6's own BHT;
+ran Genus and Innovus on the ECSE server \\
 Analysis and writing & Wrote the plotting scripts, computed
 the tables and regressions, proposed interpretations,
 drafted this report and the README & Asked for the

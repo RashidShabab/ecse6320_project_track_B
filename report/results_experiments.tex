@@ -280,6 +280,13 @@ timed with the library's delay tables (no wires), the filter costs $-0.3$ to $+4
 storage and its worst path is within 6\,\% of gshare's (1.70 / 1.43 / 1.19\,GHz against 1.71 / 1.35 /
 1.16\,GHz at 256 / 1\,K / 4\,K counters), while nh is 29--33\,\% slower (1.32 / 1.02 / 0.87\,GHz). In
 every configuration the flip-flop count equals the storage budget.
+Synthesized with Genus and placed and routed with Innovus (500\,ps target, extracted wires, a GDS for each),
+every register-to-register path and every hold check meets 2\,GHz in all 9 layouts; only the same-cycle
+predict path misses, and it sets the clock: 1.68 / 1.35 / 1.00\,GHz for gshare and 1.89 / 1.42 / 1.05\,GHz
+for fgshare at 256 / 1\,K / 4\,K counters. After routing fgshare is within $-11$ to $+3$\,\% of gshare in
+area, power and predict delay; nh is 47\,\% slower at 1\,K and about 1\,\% slower at the other sizes. Power
+(vectorless, 2\,GHz) is 1.7 / 7.1 / 27\,mW for gshare. The layouts are not DRC-clean (95--98\,\% of the
+violations are via enclosure), so they compare the configurations but are not tape-out ready.
 Against CVA6's own predictor (a 128-entry two-bit BHT, 384 flip-flops, 437.5\,\textmu m$^2$), the
 history predictors also need the 32-entry in-flight branch queue that training at resolve requires:
 with it, the cheapest (gshare, 256 counters) is 2{,}284\,\textmu m$^2$, $5.2\times$ the BHT, of which

@@ -10,3 +10,4 @@ src/rtl/build/
 src/cva6/pd/build/
 src/cva6/rtl/build/
 src/cva6/sw/build/
+src/cva6/pd/*.tgz

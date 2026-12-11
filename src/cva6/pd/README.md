@@ -10,7 +10,7 @@ Two flows:
   ASAP7 RVT cells with Yosys and ABC, and `sta.py` times the mapped netlists with the .lib delay
   tables.
 - **Cadence Genus + Innovus (`run_pd.sh`).** Synthesis, place and route and GDS for the same
-  configurations. First run with Genus 25.13 and Innovus 25.13 (status below); it was
+  configurations. Run with Genus 25.13 and Innovus 25.13 for all 9 (results below); it was
   written against stub tools first, and the fixes the real tools needed are listed under
   "Things to know".
 
@@ -155,16 +155,39 @@ STA_TRACE=1 python3 sta.py build/yosys/bp_g1024/netlist.json $ASAP7_ROOT/LIB/NLD
 - **Check:** in the converted BHT exactly the PC index bits drive logic (6 bits of `vpc`, 7 of
   the update PC); the queued designs use all 64 PC bits (the compare) and none of the target.
 
-## Cadence status (Genus 25.13, ASAP7 RVT TT, 500 ps)
+## Cadence results (Genus + Innovus 25.13, ASAP7 RVT TT, 500 ps)
 
-| Config | Flip-flops | Cells | Cell area (µm²) | Slack at 500 ps |
-|---|---|---|---|---|
-| g1024 | 2,058 (= Yosys) | 9,689 | 1,200.0 (Yosys 1,375.3: −13 %) | 0 ps (met) |
+All 9 configurations synthesized, placed, clock-tree synthesized, routed (M2–M6) and written
+to GDS; 4x-scaled LEF/Quantus, areas divided by 16. `python3 collect.py` →
+`build/pd_summary.csv` (copied to `results/processed/asap7_innovus.csv`); reports and logs in
+`results/raw_pd_20261210.tar.xz`.
 
-Genus reports slack 0 when it meets the target: that is not Fmax, which needs a
-`PERIOD_PS` sweep (e.g. 400 / 350 / 300). Its worst path is an I/O path,
-`pred_valid[0]` → `pred_meta[45]`. Place and route and the other 8 configurations are in
-progress.
+| Config | Genus area (µm²) | Genus slack | Cell area after route (µm²) | Predict path (ps) | reg2reg slack (ps) | Hold slack (ps) | Max clock (GHz) | Power (mW) | DRC |
+|---|---|---|---|---|---|---|---|---|---|
+| g256 | 297.8 | 0 | 339.1 | 328 | +44 | +70 | 1.68 | 1.66 | 620 |
+| fg256 | 318.4 | 0 | 349.5 | 292 | +66 | +74 | 1.89 | 1.65 | 659 |
+| fgnh256 | 332.0 | 0 | 376.5 | 331 | +52 | +69 | 1.66 | 1.69 | 691 |
+| g1024 | 1,200.0 | 0 | 1,425.0 | 408 | +47 | +74 | 1.35 | 7.07 | 4,604 |
+| fg1024 | 1,208.4 | 0 | 1,403.9 | 387 | +27 | +81 | 1.42 | 6.57 | 4,437 |
+| fgnh1024 | 1,296.0 | −122 | 1,668.1 | 599 | +43 | +48 | 0.92 | 8.28 | 5,086 |
+| g4096 | 5,878.2 | −23 | 7,147.2 | 552 | +17 | +96 | 1.00 | 27.02 | 30,133 |
+| fg4096 | 5,407.6 | −4 | 6,482.3 | 526 | +6 | +87 | 1.05 | 25.18 | 27,613 |
+| fgnh4096 | 5,500.1 | −40 | 6,649.2 | 558 | +49 | +109 | 0.99 | 26.22 | 28,788 |
+
+- **Only the predict path fails.** The worst setup path of every layout is input to output
+  (`pred_valid`/`pred_pc` → `pred_taken`/`pred_meta`), which the constraints give 275 ps
+  (55 % of the cycle). Predict path = 275 ps − its slack; max clock = the clock at which it
+  fits in 55 %. All register-to-register paths and all hold checks meet 500 ps.
+- **fgshare vs gshare:** predict path 5–11 % shorter, area −9.3 % to +3.1 %, power −7 % to
+  −0.5 %. **nh** is 47 % slower and 17 % larger at 1K, within about 1 % in delay at 256 and 4K.
+- **Power:** vectorless (default activity 0.2), 2 GHz, 0.7 V, clock tree included; internal
+  52–57 %, switching 43–48 %, leakage ~0.02 %.
+- **DRC:** 95–98 % are VIAENCLOSURE on V3/V5, the rest spacing; `verifyConnectivity` finds
+  only power-rail stubs, no open signal nets. Not tape-out clean.
+- **Area check:** Innovus cell area is 1.10–1.29x the Genus area (buffers, timing repair, clock
+  tree), which confirms the 16x scale correction; density after route 66–77 %.
+
+![g1024 layout](../../../figures/asap7_layout_g1024.png)
 
 ## Things to know
 
@@ -173,11 +196,12 @@ progress.
   `fgshare_fixed` (which `innovus.tcl` and `collect.py` expect); the tools don't overwrite an
   existing log (they write `genus.log1`, ...), so `run_pd.sh` removes old logs before each
   run; `collect.py` reads Genus 25.1's `report_area` row (suffixed name plus a Module
-  column). Still unchecked against real output: the Innovus regexes in `collect.py`
-  (summary, power, DRC) and the 16x area scaling.
+  column). The Innovus regexes in `collect.py` and the 16x area scaling were checked
+  against the reports of the first full run. Innovus prints Tcl `puts` only to stdout,
+  so `run_pd.sh` checks `build/<cfg>/innovus.stdout` for PD-DONE.
 
 - **Constraints** (`constraints.sdc`): the predict path is combinational, as in CVA6's
-  fetch stage. The I/O delays leave it 60 % of the cycle. Training and history updates are
+  fetch stage. The I/O delays and clock uncertainty leave it 55 % of the cycle. Training and history updates are
   register to register.
 - **Scale:** Innovus uses ASAP7's 4x-scaled LEF and Quantus files when they are all present
   (as is usual for ASAP7 with Innovus). Innovus areas are then 16x too large, and

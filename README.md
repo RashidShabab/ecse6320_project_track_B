@@ -7,7 +7,8 @@ training (and aliasing in) the gshare pattern table. It uses gem5 v26 (RISC-V, O
 gshare port and a new `FilteredGshareBP` predictor, 13 RISC-V microbenchmark variants with a predicted
 outcome for each, and an RTL version of the predictor checked against the gem5 model. The RTL
 predictor was then built into the frontend of the CVA6 RISC-V core and run on its cycle-accurate
-Verilator model (120 runs), and synthesized onto the ASAP7 7 nm standard cells.
+Verilator model (120 runs), synthesized onto the ASAP7 7 nm standard cells, and placed and routed
+to GDS with Cadence Genus/Innovus.
 Full environment: `env/`.
 
 ## Report
@@ -84,6 +85,7 @@ The five sweeps are 908 gem5 runs, about 3 hours with 14 runs in parallel. Run l
 | Inside CVA6 | **Same result as gem5.** Mean MPKI fgshare 26.1 / 22.5 / 28.4 vs gshare 21.7 / 21.6 / 21.4; IPC 1.5–2.9 % lower; stock BHT 31.5. gem5 and CVA6 agree at r = 0.986 (log MPKI); 0 desyncs, all checksums ok | CVA6 RTL (Verilator), 256 / 1K / 4K counters, 12 workloads |
 | Two predict ports | Chaining slot 1's history through slot 0 nearly doubles the logic depth (19 → 37); assuming slot 0 not taken restores 22 with identical predictions | Yosys, equivalence test |
 | ASAP7 7 nm | Filter: −0.3 to +4.8 % area, worst path within 6 % of gshare (1.70 / 1.43 / 1.19 vs 1.71 / 1.35 / 1.16 GHz, no wires); nh 29–33 % slower; flip-flops = storage bits | Yosys + ABC, RVT TT, `sta.py` |
+| ASAP7 place and route | All register paths meet 2 GHz; the same-cycle predict path sets the clock (gshare 1.68 / 1.35 / 1.00 GHz, fgshare 1.89 / 1.42 / 1.05); fgshare −11 % to +3 % of gshare in area, power and predict delay; nh 47 % slower at 1K; 1.7 / 7.1 / 27 mW (gshare, vectorless) | Genus + Innovus 25.13, extracted wires |
 | vs CVA6's BHT | With the branch queue CVA6 needs, gshare 256 is 5.2× the BHT's area (2,284 vs 438 µm², 85 % queue) for −31 % MPKI and +3.8 % IPC; worst path is the queue's training path | `synth_cva6_bp.sh` (sv2v + Yosys) |
 
 Main findings: on these kernels the filter loses to simply spending the same bits on a larger
@@ -106,7 +108,8 @@ while keeping filtered branches out of the history costs about 30 % in clock spe
 | Workload toolchain | Bootlin `riscv64-lp64d--glibc--stable-2026.08-1` (GCC 15.3), `-O2 -march=rv64gc -static`; QEMU 10.2.1 for checksums |
 | Host tools | GCC 15.2, Python 3.14, matplotlib 3.10, SCons 4.11, Icarus Verilog 12.0, Verilator 5.032, Yosys 0.71 (YoWASP) |
 | CVA6 | CVA6 `cv64a6_imafdc_sv39` at commit ba7dec142 + `src/cva6/patches/0001-fgshare-bp.patch`, Verilator 5.008, `riscv-none-elf-gcc` 13.1 with newlib |
-| Cell library | ASAP7 `asap7sc7p5t_28`, RVT, typical corner (NLDM) |
+| Cell library | ASAP7 `asap7sc7p5t_28`, RVT, typical corner (NLDM); 4×-scaled LEF and Quantus files for Innovus |
+| Physical design | Cadence Genus 25.13 and Innovus 25.13 (ECSE server) |
 
 ## Repository layout
 
@@ -125,7 +128,8 @@ while keeping filtered branches out of the history costs about 30 % in clock spe
 | `scripts/env_capture.sh` | Host, gem5 commit, toolchain and tool versions |
 | `scripts/build_report.py` | `report/Report.md` → `Report.tex` and `Report.pdf` (figures copied to `report/report_figures/`) |
 | `results/raw_20261210.tar.xz` | All raw output, compressed (12 MB): gem5 `stats.txt`, `config.ini`, `simout.txt`, `simerr.txt` per run, and the console output of every CVA6 run |
-| `results/processed/<exp>.csv` | One row per run: ROI metrics, checksum check, storage bits; `rtl_synth.csv`, `cva6.csv`, `asap7_yosys.csv`, `asap7_cva6_bp.csv` |
+| `results/raw_pd_20261210.tar.xz` | Genus and Innovus reports and logs of the 9 ASAP7 configurations (1.7 MB; host and user names redacted) |
+| `results/processed/<exp>.csv` | One row per run: ROI metrics, checksum check, storage bits; `rtl_synth.csv`, `cva6.csv`, `asap7_yosys.csv`, `asap7_cva6_bp.csv`, `asap7_innovus.csv` |
 | `results/logs/` | Sweep logs (`ok` / `FAIL` per run) |
 | `analysis/` | Parser and plotting scripts (below) |
 | `figures/` | All plots |
@@ -146,7 +150,7 @@ every gem5 run's printed checksum is compared with QEMU (`checksum` column). All
 | `size` | 260 | 4 predictors × 256–64 K entries (0.1–272 KB) | Diminishing returns as the table grows | Supported, but returns vanish almost at once (few static branches); tournament best at every storage |
 | `penalty` | 208 | bimodal vs TAGE-SC-L: +0/4/8/16 front-end cycles; ROB 64/128/256/512 | Mispredictions cost more on deeper pipelines and larger windows | Depth: supported, 1.00 cycle per misprediction per stage. ROB: not supported, no interaction with prediction |
 | `cva6` | 120 | CVA6 BHT and gshare / fgshare / nh at 256, 1K, 4K counters × 12 workloads, on the CVA6 RTL | The gem5 ranking holds in a real in-order core | Supported: same ranking and mechanisms, r = 0.986 with gem5; 5–6 cycles per misprediction |
-| ASAP7 | 9 | The two-port predictor block, same 9 predictor configurations | At equal storage the filter costs little area but lengthens the predict path | Area supported (−0.3 to +4.8 %); clock not hurt for fgshare; nh 29–33 % slower |
+| ASAP7 | 9 | The two-port predictor block, same 9 predictor configurations | At equal storage the filter costs little area but lengthens the predict path | Area supported (−0.3 to +4.8 %); clock not hurt for fgshare; nh 29–33 % slower. After place and route: same for fgshare, nh slower only at 1K (+47 %) |
 | ASAP7 vs BHT | 10 | CVA6's BHT, and the 9 configurations with CVA6's branch queue | (added after the main results) | The queue, not the tables, dominates the cost at small sizes: 5.2–18× the BHT's area |
 
 ## Workloads
@@ -243,9 +247,9 @@ Each plot script also prints the numbers behind its figure. Run them from `analy
 - **`squash_cycles` is 0 in every run**: the parser reads a stat name that gem5 v26 no longer
   emits. Not used in any result above.
 - **SE mode, one core, no OS effects**; region of interest is the kernel only.
-- **Standard-cell numbers are without wires.** The ASAP7 results come from Yosys/ABC and a simple
-  timing script; a Cadence Genus/Innovus flow is included (`src/cva6/pd/run_pd.sh`) but was not run,
-  so there is no layout or power.
+- **ASAP7 layouts are not tape-out ready.** All 9 configurations were placed and routed with Cadence
+  Genus/Innovus (`src/cva6/pd/run_pd.sh`, results in `results/processed/asap7_innovus.csv`), but the
+  layouts have via-enclosure DRC violations, follow-pin power rails only, and vectorless power.
 - **CVA6:** bare-metal kernels on one in-order configuration; the predictor replaces only the BHT's
   direction prediction.
 - **Raw output is in git only compressed:** `results/raw_20261210.tar.xz` (12 MB; all gem5 runs, 785 MB unpacked, and
