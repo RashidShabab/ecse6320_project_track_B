@@ -212,6 +212,7 @@ workloads).
 | `plot_cva6.py` | `cva6_summary.png`, `cva6_delta.png`, `cva6_vs_gem5.png` | CVA6 MPKI and IPC vs storage, per-workload change, CVA6 vs gem5 |
 | `plot_timeline.py` | `experiment_timeline.png` / `.drawio` | Every experiment in the order it was run |
 | `plot_organization.py` | `report_organization.png` | Organization of the report (report Figure 1) |
+| `pd_summary.py` | `asap7_innovus.csv`, `asap7_layout_1024.png` | ASAP7 place-and-route table and layout figure, rebuilt from `results/raw_pd_20261210.tar.xz` and the server's layout images (no Cadence tools needed) |
 | — | `filtered_gshare_module.drawio` | Editable block diagram of the RTL module and its pins |
 
 Each plot script also prints the numbers behind its figure. Run them from `analysis/` or with `make plots`.
