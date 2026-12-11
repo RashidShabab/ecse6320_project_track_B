@@ -14,7 +14,7 @@ Tested in gem5 (RISC-V), in the CVA6 core's RTL, and on ASAP7 7 nm cells through
 
 | Project | Topic | Platform | Report |
 |---|---|---|---|
-| Track B | Filtering biased branches out of gshare (Topic 4: branch prediction) | gem5 v26 (RISC-V O3), CVA6 RTL (Verilator), ASAP7 7 nm (Genus/Innovus) | [PDF](report/Report.pdf) |
+| Track B | Filtering biased branches out of the gshare predictor (Topic 4: branch prediction) | gem5 v26 (RISC-V O3), CVA6 RTL (Verilator), ASAP7 7 nm (Genus/Innovus) | [PDF](report/Report.pdf) |
 
 ## AI use
 
