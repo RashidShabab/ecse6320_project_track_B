@@ -93,7 +93,7 @@ or stopped. Arrows mark a result that led to the next run.*
 | `src/rtl/` | SystemVerilog filtered gshare (and gshare baseline), testbench, Yosys and Cadence flows; see `src/rtl/README.md` |
 | `src/cva6/` | Two-port predictor for CVA6, CVA6 glue and patch, checks, bare-metal workloads, ASAP7 flows (`pd/`); see `src/cva6/README.md` |
 | `scripts/run_cva6.py` | Runs the CVA6 matrix on the Verilator model; skips finished runs |
-| `scripts/run_matrix.py` | Runs an experiment matrix in parallel; skips finished runs |
+| `scripts/run_matrix.py` | Runs an experiment matrix in parallel; skips runs that exited normally with the QEMU checksum |
 | `scripts/env_capture.sh` | Host, gem5 commit, toolchain and tool versions |
 | `scripts/build_report.py` | `report/Report.md` → `Report.tex` and `Report.pdf` (figures copied to `report/report_figures/`) |
 | `results/raw_20261210.tar.xz` | All raw output, compressed (12 MB): gem5 `stats.txt`, `config.ini`, `simout.txt`, `simerr.txt` per run, and the console output of every CVA6 run |

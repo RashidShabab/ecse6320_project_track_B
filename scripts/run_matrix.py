@@ -95,9 +95,27 @@ def command(cfg, outdir):
     return cmd
 
 
+def finished(outdir, wl):
+    """A run counts as done only if gem5 exited normally, wrote statistics and the workload
+    printed its QEMU checksum (build/expected.txt); anything else is run again."""
+    stats, out = outdir / "stats.txt", outdir / "simout.txt"
+    if not (stats.exists() and stats.stat().st_size > 0 and out.exists()):
+        return False
+    text = out.read_text(errors="replace")
+    if "Exited at tick" not in text:
+        return False
+    expected = WL / "expected.txt"
+    if expected.exists():
+        for line in expected.read_text().splitlines():
+            name, _, checksum = line.partition(" ")
+            if name == wl:
+                return checksum.strip() in text
+    return True
+
+
 def run_one(cfg, exp, dry):
     outdir = ROOT / "results" / "raw" / exp / run_name(cfg)
-    if (outdir / "stats.txt").exists() and (outdir / "stats.txt").stat().st_size > 0:
+    if finished(outdir, cfg["wl"]):
         return f"skip {outdir.name}"
     cmd = command(cfg, outdir)
     if dry:

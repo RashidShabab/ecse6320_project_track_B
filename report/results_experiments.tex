@@ -29,8 +29,8 @@ Table~\ref{tab:experiments} summarizes the experiments.
 
 \begin{table}[H]
   \centering\small
-  \caption{Experiments. All gem5 runs (908) and all CVA6 runs (120) print the same
-    checksum as the workload under QEMU.}
+  \caption{Experiments. All 908 main gem5 runs (the 13 preliminary smoke runs are not counted) and all
+    120 CVA6 runs print the same checksum as the workload under QEMU.}
   \label{tab:experiments}
   \begin{tabular}{@{}llrp{4.6cm}p{5.2cm}@{}}
     \toprule
@@ -38,11 +38,11 @@ Table~\ref{tab:experiments} summarizes the experiments.
     \midrule
     19 Nov & \texttt{smoke}   & 13  & tournament, default sizes & matches the predicted outcomes \\
     19 Nov & \texttt{compare} & 117 & 9 gem5 predictors, default sizes & predictions hold; two workloads fixed \\
-    6 Dec  & \texttt{filter}  & 260 & gshare / fgshare / nh, 4 equal budgets; filter size, confidence & filter loses at every budget \\
+    6 Dec  & \texttt{filter}  & 260 & gshare / fgshare / nh, 4 equal budgets; filter size, confidence & filter loses at every budget (workload mean) \\
     6 Dec  & RTL              & 48  & 12 configurations $\times$ 4 traces vs.\ gem5 model & all match; area within $\sim$1\,\% of gshare \\
     6 Dec  & \texttt{hist}    & 63  & gshare history length 1--24 bits & \texttt{correlated} best at 2 bits \\
     6 Dec  & \texttt{size}    & 260 & 4 predictors, 256--64\,K entries & tournament best at every storage \\
-    6 Dec  & \texttt{penalty} & 208 & +0--16 front-end cycles; ROB 64--512 & 1.00 cycle per misprediction per stage \\
+    6 Dec  & \texttt{penalty} & 208 & +0--16 front-end cycles; ROB 64--512 & about 1 cycle per misprediction per stage \\
     7 Dec  & RTL wrong path   & 44  & up to 5 wrong-path predictions; 10 mutants & all pass; all mutants caught \\
     9 Dec  & CVA6 core check  & 88  & 11 configurations $\times$ 2 builds $\times$ 4 traces & all match the gem5 model \\
     9 Dec  & CVA6 synthesis   & 7   & 1 vs.\ 2 predict ports & second port: depth 19$\to$37, fixed to 22 \\
@@ -90,7 +90,7 @@ because the kernels have only tens of static branches. The only capacity effect 
 
 \subsection{Misprediction penalty (\texttt{penalty})}
 
-Adding front-end stages costs \textbf{1.00 cycle per misprediction per stage} (0.97--1.01 on
+Adding front-end stages costs \textbf{about one cycle per misprediction per stage} (0.97--1.01 on
 every branch-bound workload, for both bimodal and TAGE-SC-L), while MPKI does not change.
 The value of a better predictor therefore grows with depth: the IPC ratio of TAGE-SC-L to
 bimodal rises from 1.21 at +0 cycles to 1.43 at +16. The reorder buffer does not interact
@@ -115,12 +115,12 @@ with prediction: the ratio stays at 1.21 from 64 to 512 entries, and 128 entries
   \end{tabular}
 \end{table}
 
-The hypothesis was not supported: the filter loses at every budget, by 0.2--4.6\,MPKI and
-1--5\,\% IPC (Table~\ref{tab:filter}). It works where it was designed to: on \texttt{interp}
+The hypothesis was not supported: on the workload mean the filter loses at every budget, by
+0.2--4.6\,MPKI and 1--5\,\% IPC, although individual workloads improve (Table~\ref{tab:filter}). It works where it was designed to: on \texttt{interp}
 at 256 counters it removes the aliasing (206,898 to 9,021 mispredictions, $-96$\,\%). It
 fails on long loops: \texttt{pattern16}, \texttt{pattern32} and \texttt{pattern64} double
 their mispredictions at every budget. The predictor's own counters explain why. In
-\texttt{pattern16}, 125,001 of the 125,008 mispredictions are made by the filter, exactly two
+\texttt{pattern16}, 125,001 of the 125,008 mispredictions are made by the filter, two
 per period: the loop branch and its wrap-around branch both reach 7 repeats and are filtered,
 yet gshare had predicted the second one correctly from the first one's outcome in the
 history. The filter's confidence measures \emph{bias}, while what gshare needs to keep is
@@ -215,9 +215,9 @@ Keeping filtered branches out of the history (nh) is worse again on \texttt{patt
 removes the branch whose outcome predicts the next one (27.8 against 13.9).
 
 Across the 108 predictor/budget/workload points the two models agree closely (Pearson $r=0.986$
-on log MPKI, Figure~\ref{fig:cva6gem5}). The largest differences are fgshare at 4\,K counters
-on the pattern loops, which is worse on CVA6 (\texttt{pattern8} nh: 25.6 in gem5, 41.6 on
-CVA6), and gem5's gshare at 256 counters on \texttt{interp} (5.04 against 0.18--0.19 at
+on log MPKI, with values floored at 0.01, Figure~\ref{fig:cva6gem5}). The largest differences are the filtered predictors at 4\,K counters
+on the pattern loops, which are worse on CVA6 (\texttt{pattern8}: fg 25.6 $\to$ 35.5,
+nh 25.6 $\to$ 41.6), and gem5's gshare at 256 counters on \texttt{interp} (5.04 against 0.18--0.19 at
 every other size and on CVA6); neither was investigated further. Regressing cycles on
 mispredictions across the ten predictors of each workload gives 5.0--6.0 cycles per conditional
 misprediction on CVA6 (a mispredicted branch resolves in the execute stage).
@@ -278,13 +278,14 @@ mispredictions for this estimate.
 \paragraph{Standard cells.} Mapped onto the ASAP7 7\,nm cells (Yosys and ABC, RVT, typical corner) and
 timed with the library's delay tables (no wires), the filter costs $-0.3$ to $+4.8$\,\% area at equal
 storage and its worst path is within 6\,\% of gshare's (1.70 / 1.43 / 1.19\,GHz against 1.71 / 1.35 /
-1.16\,GHz at 256 / 1\,K / 4\,K counters), while nh is 29--33\,\% slower (1.32 / 1.02 / 0.87\,GHz). In
+1.16\,GHz at 256 / 1\,K / 4\,K counters), while nh's worst path is 29--33\,\% longer, a 23--25\,\% lower maximum clock (1.32 / 1.02 / 0.87\,GHz). In
 every configuration the flip-flop count equals the storage budget.
 Synthesized with Genus and placed and routed with Innovus (500\,ps target, extracted wires, a GDS for each),
 every register-to-register path and every hold check meets 2\,GHz in all 9 layouts; only the same-cycle
 predict path misses, and it sets the clock: 1.68 / 1.35 / 1.00\,GHz for gshare and 1.89 / 1.42 / 1.05\,GHz
 for fgshare at 256 / 1\,K / 4\,K counters. After routing fgshare is within $-11$ to $+3$\,\% of gshare in
-area, power and predict delay; nh is 47\,\% slower at 1\,K and about 1\,\% slower at the other sizes. Power
+area, power and predict delay; nh's predict delay is 47\,\% longer at 1\,K (about 32\,\% lower maximum clock) and about 1\,\% longer at
+the other sizes. Power
 (vectorless, 2\,GHz) is 1.7 / 7.1 / 27\,mW for gshare. The layouts are not DRC-clean (95--98\,\% of the
 violations are via enclosure), so they compare the configurations but are not tape-out ready.
 Against CVA6's own predictor (a 128-entry two-bit BHT, 384 flip-flops, 437.5\,\textmu m$^2$), the

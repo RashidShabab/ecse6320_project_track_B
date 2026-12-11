@@ -504,9 +504,9 @@ be repaired and trained later: gem5's per-branch history
 record, and in hardware the \texttt{pred\_meta} bundle of
 §12.1 and, in CVA6, the branch-queue entries of §13.1.
 Filtered gshare's metadata is a little wider, because it
-also carries the filter index and decision. Its total
-integrated hardware cost is therefore reported separately,
-in §13.4--§13.6.
+also carries the filter index and decision. The hardware
+cost of the predictor block is in §13.4--§13.5, and the cost
+together with CVA6's branch queue in §13.6.
 
 \textbf{Names.} \emph{gshare} is the baseline;
 \emph{filtered gshare} (\textbf{fgshare}, \textbf{fg} in
@@ -583,8 +583,15 @@ changed)}\label{gem5-changes-exactly-what-changed}
   \texttt{BPredUnit} interface and could not be used as
   \texttt{conditionalBranchPred}. The patch re-bases it on
   \texttt{ConditionalPredictor} (lookup, history update,
-  squash and commit-time update) without changing its
-  algorithm.
+  squash and commit-time update). It also changes behavior
+  in two ways: unconditional branches no longer train the
+  counters (they are always taken and only add aliasing),
+  and a new \texttt{global\_history\_bits} parameter allows
+  histories longer than the table index, which are
+  XOR-folded into it. At the default history length (log2 of
+  the table size) there is no folding; folding is used only
+  in the history-length sweep (§10). The restored history is
+  also masked on a squash.
 \item
   \textbf{FilteredGshareBP} (patch 0002). A new SimObject in
   its own files (\texttt{filtered\_gshare.\{hh,cc\}}), so
@@ -823,8 +830,8 @@ Outcome
 \bottomrule\noalign{}
 \endlastfoot
 CVA6 (120 runs) & The gem5 ranking holds in a real in-order
-core & Supported: same ranking and mechanisms, r = 0.986
-with gem5 (§13.3) \\
+core & Supported: same ranking of the per-budget means and
+same mechanisms; r = 0.986 across points (§13.3) \\
 ASAP7 synthesis (Yosys, 9 configurations) & At equal storage
 the filter costs little area but lengthens the predict path
 & Area supported ($-$0.3 to +4.8 \%). Predict path: fgshare
@@ -1014,7 +1021,10 @@ returns}\label{table-size-diminishing-returns}
 Bimodal, gshare, tournament and bi-mode at 256 to 64 K
 entries (\texttt{size}, 260 runs). Since \texttt{entries}
 means different things for different predictors, the
-comparison is by storage.
+comparison is by storage. The predictors' sizes do not land
+on the same bit counts, so this is a storage-normalized
+comparison at roughly equal sizes (the table groups nearby
+sizes), not the bit-exact matching of §9.
 
 \begin{figure}
 \centering
@@ -1069,10 +1079,11 @@ KB) \\
   87--130, \texttt{sort} $\sim$38, \texttt{biased}
   16 MPKI.
 \item
-  \textbf{Tournament is best at every storage point},
-  1.2--1.9 MPKI below gshare, because its local history
-  learns \texttt{pattern8} (0.0 vs 12.8 for gshare and
-  bi-mode at every size).
+  \textbf{Tournament is best at every sampled size from
+  $\sim$1 KB up} (at roughly, not exactly, equal
+  storage), 1.2--1.9 MPKI below gshare, because its local
+  history learns \texttt{pattern8} (0.0 vs 12.8 for gshare
+  and bi-mode at every size).
 \item
   \textbf{The only capacity effect is \texttt{bfs}:} gshare
   drops from 20.7 to 10.5 MPKI between 1 and 4 KB, the
@@ -1291,16 +1302,18 @@ need it. This is exactly the aliasing relief the design is
 for. At 1,024 counters and above gshare no longer aliases on
 \texttt{interp}, and the benefit disappears.
 
-\textbf{Neutral: \texttt{random} and \texttt{biased}.} The
-filter cannot help a coin flip, and for \texttt{biased} (90
-\% taken at random) runs of 7 are common enough to filter
-half the branches but the filter and a 2-bit counter make
-the same mistakes.
+\textbf{Mostly neutral: \texttt{random} and
+\texttt{biased}.} The filter cannot help a coin flip, and
+for \texttt{biased} (90 \% taken at random) runs of 7 are
+common enough to filter half the branches but the filter and
+a 2-bit counter make the same mistakes. The exception is
+\texttt{biased} at the 16,384 budget, where fg rises from
+16.1 to 20.8 MPKI (§14).
 
 \textbf{Where it fails: loops with long trip counts.}
 \texttt{pattern16}, \texttt{pattern32} and
-\texttt{pattern64} exactly double their misses at every
-budget. §9.3 explains why.
+\texttt{pattern64} double their misses at every budget. §9.3
+explains why.
 
 \textbf{Erratic: \texttt{correlated}.} At two budgets the
 filter helps (100.6 $\rightarrow$ 90.1, 93.8 $\rightarrow$ 88.6). At the other two
@@ -1313,7 +1326,7 @@ throws away its
 correlation}\label{mechanism-filtering-a-biased-branch-throws-away-its-correlation}
 
 The predictor counts which component made each
-misprediction, which explains the loop failures exactly. In
+misprediction, which explains the loop failures. In
 \texttt{pattern16} (1 M iterations, 62,500 periods) at the
 1,024 budget:
 
@@ -1329,19 +1342,6 @@ Conditional mispredictions & 62,516 & 125,008 \\
 \ldots{} made by gshare & 62,516 & 10 \\
 Branches filtered & -- & 54 \% \\
 \end{longtable}
-
-The two component rows are the predictor's own commit-time
-counts. They sum to 125,011, three more than gem5's
-committed-misprediction count (125,008, of which gem5
-attributes 125,006 to the direction predictor and 2 to BTB
-misses). The difference most likely comes from BTB misses:
-the predictor counts only its own direction decision, so a
-wrong ``taken'' whose effect a BTB miss masked (the fetch
-fell through, which was the right path) is a miss for the
-predictor but not for the pipeline; this run had 38
-conditional BTB misses. Across all \texttt{filter} runs the
-two totals differ by 0--7 mispredictions (under 0.01 \%), so
-the accounting does not affect the mechanism.
 
 That is two misses per period, all by the filter. Each
 period has two biased branches: the pattern branch (15
@@ -1362,6 +1362,27 @@ bias counter can tell the two apart; that would need the
 filter to compare its own accuracy with gshare's for the
 branch (as recent work does with a trial phase before
 suppressing updates {[}15{]}).
+
+\textbf{Two accountings.} The component rows come from the
+predictor's own counters: it scores its direction decision
+for each branch at commit. They sum to 125,011, three more
+than gem5's committed-misprediction count (125,008), which
+counts mispredictions in the pipeline. The two accountings
+are kept separately and do not always agree. Across the 208
+\texttt{filter} runs the component sum differs from gem5's
+count by $-$2 to +19 mispredictions in every run with the
+filter enabled; this is small in absolute terms, but
+relatively large when the counts are tiny (18 against 16 for
+nh at 1K on \texttt{pattern4}). The two runs with the filter
+disabled differ more: by 809 on \texttt{bfs} and 4,348 on
+\texttt{sort} (2.0 \% and 0.5 \%). I did not resolve the
+cause. Interaction with BTB misses is one hypothesis (a
+direction the predictor got wrong but a BTB miss hid from
+the pipeline), but it cannot explain the run with a negative
+difference. The tables in this report use gem5's count; the
+component counters are used only to split the misses between
+filter and gshare, and that split (125,001 against 10 here)
+is far larger than any of these differences.
 
 Two smaller effects add to the loss:
 
@@ -1730,8 +1751,8 @@ filtered 2,048 + 1,024 & 8,204 & 53,563 & 22 & 123 & 64 &
 61 \\
 \end{longtable}
 
-At equal storage the filter costs no extra logic: halving
-the gshare table pays for it, cell counts are within
+At equal storage the smaller gshare table offsets the
+filter's cost in total cell count: cell counts are within
 $\sim$1 \% and LUT counts within $\sim$4
 \%. It does lengthen the FPGA predict path by 8--14 levels
 (the saturation check and the output multiplexer sit after
@@ -1957,11 +1978,17 @@ in gem5 (O3) and on CVA6 (RTL).}
 
 \textbf{Agreement between the two models.} Over the 108
 matching predictor/budget/workload points, log MPKI
-correlates at r = 0.986, although the cores differ
-(out-of-order vs in-order, train at commit vs at resolve),
-the binaries differ (GCC 15 with glibc vs GCC 13 with
-newlib), and CVA6's history holds conditional branches only.
-The two largest gaps are listed in §14.
+correlates at r = 0.986 (log10 of MPKI, with values below
+0.01 floored at 0.01 so that near-zero points do not
+dominate), although the cores differ (out-of-order vs
+in-order, train at commit vs at resolve), the binaries
+differ (GCC 15 with glibc vs GCC 13 with newlib), and CVA6's
+history holds conditional branches only. The correlation
+alone does not show that the predictors rank the same way;
+the per-budget means do: in both models gshare is best at
+every budget, nh beats fg at 256, and fg beats nh at 1K and
+4K (§9.1 and the table above). The two largest gaps are
+listed in §14.
 
 \subsubsection{13.4 Standard-cell synthesis
 (ASAP7)}\label{standard-cell-synthesis-asap7}
@@ -2040,9 +2067,10 @@ nh 4K & 8,204 & 8,204 & 5,517.7 & $-$0.2 \% & 1,110 & 1,149 &
 \item
   \textbf{Timing:} fgshare's worst path is within 6 \% of
   gshare's, and its predict path ranges from 4 \% shorter to
-  19 \% longer (4 K). \textbf{nh is 29--33 \% slower}
-  (predict path 62--78 \% longer), confirming in picoseconds
-  the logic-depth cost of §13.2.
+  19 \% longer (4 K). \textbf{nh's worst path is 29--33 \%
+  longer} (23--25 \% lower maximum clock; predict path
+  62--78 \% longer), confirming in picoseconds the
+  logic-depth cost of §13.2.
 \end{itemize}
 
 \subsubsection{13.5 Place and route (Cadence Genus +
@@ -2377,8 +2405,10 @@ questions}\label{anomalies-and-open-questions}
   \textbf{No oracle predictor}; TAGE-SC-L 64KB is the upper
   reference and some workloads act as near-oracle cases.
 \item
-  \textbf{\texttt{compare} is not storage-matched};
-  \texttt{size} and \texttt{filter} are.
+  \textbf{\texttt{compare} is not storage-matched}, and
+  \texttt{size} compares predictors at roughly equal, not
+  identical, storage; only \texttt{filter} and the CVA6
+  sweep match bits exactly.
 \item
   \textbf{One design point for the filter.} Run-length
   confidence only; no agreement-based, accuracy-based or
@@ -2423,9 +2453,12 @@ questions}\label{anomalies-and-open-questions}
   case of §9.3) stay with gshare.
 \item
   \textbf{Spend the saved bits.} A 32-entry filter performs
-  like a 256-entry one here; use the difference to keep the
-  gshare table at full size and re-run the storage-matched
-  comparison.
+  like a 256-entry one here; allocate the bits it saves to
+  gshare (more counters or a longer history within the same
+  budget) and re-run the storage-matched comparison. A
+  full-size table does not fit: 1,024 counters plus a
+  32-entry filter and the history need 2,186 bits, against
+  2,058.
 \item
   \textbf{Choose history length per budget}, since it moves
   MPKI more than filtering; or compare against a predictor
@@ -2535,10 +2568,11 @@ Lessons:
   both by the filter) and corrected my first guess.
 \item
   \textbf{Check a simulator result on a second model.} The
-  CVA6 runs reproduced the gem5 ranking (r = 0.986), which
-  makes the conclusion stronger than either model alone;
-  they also exposed what gem5 cannot show, such as the
-  two-port logic depth.
+  CVA6 runs reproduced the gem5 ranking of the per-budget
+  means (and r = 0.986 across points), which makes the
+  conclusion stronger than either model alone; they also
+  exposed what gem5 cannot show, such as the two-port logic
+  depth.
 \item
   \textbf{Workload choice decides what can be seen.}
   Microbenchmarks are good at explaining mechanisms and bad

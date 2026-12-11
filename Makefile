@@ -32,11 +32,12 @@ env:
 	sh scripts/env_capture.sh
 
 parse:
-	@for e in $(EXPS); do [ -d results/raw/$$e ] && $(PYTHON) analysis/parse_stats.py $$e || true; done
+	@set -e; for e in $(EXPS); do \
+	    if [ -d results/raw/$$e ]; then $(PYTHON) analysis/parse_stats.py $$e; else echo "$$e: no raw results, skipped"; fi; done
 
 plots:
-	@cd analysis && for e in $(EXPS); do \
-	    [ -f ../results/processed/$$e.csv ] && $(PYTHON) plot_$$e.py || echo "$$e: no CSV, skipped"; done
+	@set -e; cd analysis && for e in $(EXPS); do \
+	    if [ -f ../results/processed/$$e.csv ]; then $(PYTHON) plot_$$e.py; else echo "$$e: no CSV, skipped"; fi; done
 	cd analysis && $(PYTHON) plot_diagram.py
 
 report:
