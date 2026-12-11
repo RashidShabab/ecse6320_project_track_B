@@ -261,6 +261,9 @@ drops it the moment it changes direction, which is cheaper to get wrong. This ch
 | Workload toolchain | Bootlin glibc toolchain (GCC 15.3), `-O2 -march=rv64gc -static`; QEMU 10.2.1 for reference outputs |
 | Host | Intel Core Ultra 7 265H, 16 cores, 32 GB, Ubuntu 26.04 on WSL2; runs 14 at a time |
 | RTL tools | Icarus Verilog 12.0, Verilator 5.032, Yosys 0.71 |
+| CVA6 | `cv64a6_imafdc_sv39` at commit ba7dec142 + `src/cva6/patches/0001-fgshare-bp.patch`; Verilator 5.008; `riscv-none-elf-gcc` 13.1 with newlib |
+| Cell library | ASAP7 `asap7sc7p5t_28`, RVT, typical corner (NLDM); 4×-scaled LEF and Quantus files for Innovus |
+| Physical design | Cadence Genus 25.13 and Innovus 25.13 (ECSE server) |
 
 Full snapshot: `env/system_info_20261207_1651.txt`.
 
