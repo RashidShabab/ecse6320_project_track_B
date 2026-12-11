@@ -289,3 +289,7 @@ out-of-bounds access! Wire index -17 is outside valid range [-5, +5]". O3 `forwa
 / `backComSize` default to 5, shorter than decodeToRenameDelay (9, 17). `src/gem5/bp_se.py`
 now sets both to max(5, decodeToRenameDelay); this only sizes the buffers, and delays
 <= 4 keep the default, so the 0/4 and ROB runs are unaffected. Failed runs rerun.
+
+### Status, 2026-12-11
+All experiments are finished: gem5, standalone RTL, CVA6, and ASAP7 synthesis and place and
+route. These three documents (proposal, notes, AI-use note) are final.
