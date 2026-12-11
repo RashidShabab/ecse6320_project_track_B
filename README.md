@@ -42,6 +42,7 @@ for e in compare filter hist size penalty; do python3 scripts/run_matrix.py $e -
 python3 scripts/run_matrix.py filter --dry-run  # list the runs without starting them
 
 # 4. results and figures
+tar -xJf results/raw_20261210.tar.xz -C results  # raw gem5 output, needed only to re-parse
 make parse                                      # results/raw/<exp>/ -> results/processed/<exp>.csv
 make plots                                      # -> figures/*.png (needs matplotlib)
 make report                                     # -> report/Report.tex, Report.pdf (needs pandoc, pdflatex)
@@ -59,12 +60,18 @@ python3 analysis/parse_cva6.py && python3 analysis/plot_cva6.py
 cd src/cva6/pd && ./yosys_asap7.sh && python3 yosys_summary.py
 # 8. CVA6's BHT vs the predictor with its branch queue (needs sv2v and CVA6_BP)
 ./synth_cva6_bp.sh && python3 yosys_summary.py
+# 9. Place and route (Cadence Genus + Innovus, ASAP7 4x LEF/QRC; see src/cva6/pd/README.md)
+./run_pd.sh                                     # 9 configurations -> build/<cfg>/pnr/*.gds, pd_summary.csv
+cd ../../..
+# 10. Without Cadence: rebuild the place-and-route table and layout figure from the archive
+python3 analysis/pd_summary.py                  # -> results/processed/asap7_innovus.csv, figures/asap7_layout_1024.png
 ```
 
 The five sweeps are 908 gem5 runs, about 3 hours with 14 runs in parallel. Run long sweeps inside
 `tmux`. Raw gem5 output (~1 MB per run, 785 MB in all) is in git only as
 `results/raw_20261210.tar.xz`; `parse` and `plots` need it unpacked only to rebuild
-`results/processed/`, which is committed.
+`results/processed/`, which is committed. The Genus/Innovus reports and logs are in
+`results/raw_pd_20261210.tar.xz`; step 10 needs only Python and Pillow.
 
 ## Headline results
 
