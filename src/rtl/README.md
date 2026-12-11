@@ -1,5 +1,8 @@
 # RTL: filtered gshare predictor
 
+**Status:** complete. All gem5 runs and all RTL simulations (standalone and in CVA6) are done;
+the results are in report §9–§13.
+
 A synthesizable SystemVerilog version of `FilteredGshareBP`
 (`src/gem5/patches/0002-filtered-gshare`). The same module with `FILTER_ENTRIES = 0` is a
 plain gshare, so baseline and proposal come from one RTL source and are compared at equal
