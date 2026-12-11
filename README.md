@@ -2,16 +2,8 @@
 
 *A storage-matched study in gem5 (RISC-V), with RTL in the CVA6 core and an ASAP7 7 nm layout*
 
-This project was completed for ECSE 6320: Advanced Computer Systems (Track B, Topic 4: gem5-based
-branch prediction and speculation). It asks whether, **at a fixed predictor storage budget**, it pays
-to spend part of the budget on a small per-PC *bias filter*, so that strongly biased branches stop
-training (and aliasing in) the gshare pattern table. It uses gem5 v26 (RISC-V, O3 core, SE mode), a
-gshare port and a new `FilteredGshareBP` predictor, 13 RISC-V microbenchmark variants with a predicted
-outcome for each, and an RTL version of the predictor checked against the gem5 model. The RTL
-predictor was then built into the frontend of the CVA6 RISC-V core and run on its cycle-accurate
-Verilator model (120 runs), synthesized onto the ASAP7 7 nm standard cells, and placed and routed
-to GDS with Cadence Genus/Innovus.
-Full environment: `env/`.
+ECSE 6320 (Track B) project: at a fixed storage budget, does a small bias filter make gshare more accurate?\
+Tested in gem5 (RISC-V), in the CVA6 core's RTL, and on ASAP7 7 nm cells through to a routed layout.
 
 ![Routed ASAP7 layouts of gshare 1K and fgshare 1K](figures/asap7_layout_1024.png)
 
