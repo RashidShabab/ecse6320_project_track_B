@@ -4,7 +4,7 @@
 # The predict path is combinational (pred_pc -> table read -> pred_taken/pred_meta), as
 # in CVA6, where the prediction is used in the fetch cycle. The I/O delays give it the
 # share of the cycle that is left after the address arrives and before the next-PC mux
-# needs the result: here 60 % of the period (20 % in, 20 % out). Training and history
+# needs the result: here 55 % of the period (20 % in, 20 % out, 5 % clock uncertainty). Training and history
 # updates are register-to-register.
 set period [expr {[info exists ::env(PERIOD_PS)] ? $::env(PERIOD_PS) : 500}]
 create_clock -name clk -period $period [get_ports clk]
