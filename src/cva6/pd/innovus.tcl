@@ -31,7 +31,7 @@ set init_mmmc_file $OUT/mmmc.tcl
 set init_pwr_net   $PWR
 set init_gnd_net   $GND
 init_design
-setDesignMode -process 7
+setDesignMode -process 7 -topRoutingLayer M6 -bottomRoutingLayer M2
 setMultiCpuUsage -localCpu [env_or CPUS 8]
 
 # ---- floorplan --------------------------------------------------------------------------
@@ -39,6 +39,7 @@ set site [lindex [dbGet [dbGet -p head.sites.class core].name] 0]
 if {$site eq "" || $site eq "0x0"} { set site [lindex [dbGet head.sites.name] 0] }
 puts "PD-INFO: core site $site"
 floorPlan -site $site -r 1.0 $UTIL 2 2 2 2
+add_tracks -honor_pitch
 globalNetConnect $PWR -type pgpin -pin $PWR -all
 globalNetConnect $GND -type pgpin -pin $GND -all
 globalNetConnect $PWR -type tiehi
@@ -59,8 +60,9 @@ setPinAssignMode -pinEditInBatch false
 
 # ---- place, clock tree, route -------------------------------------------------------------
 place_opt_design
-ccopt_design
+clock_opt_design
 optDesign -postCTS -hold
+setNanoRouteMode -routeWithViaInPin true -drouteMinimizeLithoEffectOnLayer {t t t t t t t t t t}
 routeDesign
 setExtractRCMode -engine postRoute
 setAnalysisMode -analysisType onChipVariation
@@ -75,7 +77,7 @@ catch {report_timing -early -max_paths 5 > $OUT/timing_hold.rpt}
 catch {summaryReport -noHtml -outfile $OUT/summary.rpt}
 catch {report_area > $OUT/area.rpt}
 catch {report_power -outfile $OUT/power.rpt}
-catch {verify_drc -report $OUT/drc.rpt}
+catch {verify_drc -limit 100000 -report $OUT/drc.rpt}
 catch {verifyConnectivity -report $OUT/connectivity.rpt}
 defOut -floorplan -netlist -routing $OUT/fgshare_fixed.def
 saveNetlist $OUT/fgshare_fixed.pnr.v

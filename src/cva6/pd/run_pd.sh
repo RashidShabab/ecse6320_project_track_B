@@ -43,8 +43,9 @@ echo "$CFGS" | while read -r name glog flog fen hist inh; do
     grep -q "PD-DONE genus" build/$name/genus.log || { echo "   genus FAILED: build/$name/genus.log"; grep -E "PD-ERROR|Error" build/$name/genus.log | head -5; continue; }
     echo "   genus ok"
     [ "$STEP" = syn ] && continue
-    innovus -batch -no_gui -files innovus.tcl -log build/$name/innovus.log > /dev/null 2>&1
-    grep -q "PD-DONE innovus" build/$name/innovus.log || { echo "   innovus FAILED: build/$name/innovus.log"; grep -E "PD-ERROR|\*\*ERROR" build/$name/innovus.log | head -5; continue; }
+    innovus -batch -no_gui -files innovus.tcl -log build/$name/innovus.log > build/$name/innovus.stdout 2>&1
+    # Innovus prints Tcl puts to stdout only (not to innovus.log): check the stdout copy.
+    grep -q "PD-DONE innovus" build/$name/innovus.stdout || { echo "   innovus FAILED: build/$name/innovus.log"; grep -E "PD-ERROR|\*\*ERROR" build/$name/innovus.log | head -5; continue; }
     echo "   innovus ok: build/$name/pnr/fgshare_fixed.gds"
 done
 python3 collect.py
