@@ -15,6 +15,7 @@ FIGS = REP / "report_figures"
 
 PREAMBLE = r"""\documentclass[10pt,letterpaper]{article}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
 \usepackage[utf8]{inputenc}
 \usepackage{textcomp}
 \usepackage{amsmath,amssymb}

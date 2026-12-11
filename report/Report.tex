@@ -1,5 +1,6 @@
 \documentclass[10pt,letterpaper]{article}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
 \usepackage[utf8]{inputenc}
 \usepackage{textcomp}
 \usepackage{amsmath,amssymb}
@@ -158,8 +159,8 @@ These were the main findings:
 \item
   \textbf{History length matters more than filtering.}
   gshare's best history for \texttt{correlated} is 2 bits
-  (87.0 MPKI, matching TAGE) against 99.4 at the default 11
-  bits.
+  (87.0 MPKI, matching TAGE-SC-L 64 KB) against 99.4 at the
+  default 11 bits.
 \item
   \textbf{Every misprediction costs about one extra cycle
   per added front-end stage} (0.97--1.01 on every
@@ -264,7 +265,7 @@ Evidence
 \item
   \texttt{filter\_size=0} equals gshare
 \item
-  QEMU checksums on all 1,028 main runs
+  QEMU checksums: 908 gem5 + 120 CVA6 runs
 \item
   RTL matches gem5 (48/48)
 \item
@@ -806,9 +807,11 @@ Window: no interaction (§8) \\
 \texttt{filter} & Filtering helps at small tables on mixes
 of biased and correlated branches and fades at large tables;
 it does not help \texttt{random} & Mostly not supported:
-worse on average at every budget; helps only \texttt{interp}
-at the smallest budget and \texttt{correlated} at two
-budgets (§9) \\
+worse on average at every budget; fg clearly helps only
+\texttt{interp} at the smallest budget and
+\texttt{correlated} at 1K and 16K; nh also helps
+\texttt{bfs} at 1K and 4K and \texttt{correlated} at 256
+(§9) \\
 \texttt{hist} & A long history dilutes short correlations &
 Supported (§10) \\
 \end{longtable}
@@ -1368,21 +1371,22 @@ predictor's own counters: it scores its direction decision
 for each branch at commit. They sum to 125,011, three more
 than gem5's committed-misprediction count (125,008), which
 counts mispredictions in the pipeline. The two accountings
-are kept separately and do not always agree. Across the 208
-\texttt{filter} runs the component sum differs from gem5's
-count by $-$2 to +19 mispredictions in every run with the
-filter enabled; this is small in absolute terms, but
+are kept separately and do not always agree. Of the 208
+FilteredGshareBP runs in \texttt{filter}, the 195 with the
+filter on differ from gem5's count by $-$2 to +19
+mispredictions; this is small in absolute terms, but
 relatively large when the counts are tiny (18 against 16 for
-nh at 1K on \texttt{pattern4}). The two runs with the filter
-disabled differ more: by 809 on \texttt{bfs} and 4,348 on
-\texttt{sort} (2.0 \% and 0.5 \%). I did not resolve the
-cause. Interaction with BTB misses is one hypothesis (a
-direction the predictor got wrong but a BTB miss hid from
-the pipeline), but it cannot explain the run with a negative
-difference. The tables in this report use gem5's count; the
-component counters are used only to split the misses between
-filter and gshare, and that split (125,001 against 10 here)
-is far larger than any of these differences.
+nh at 1K on \texttt{pattern4}). Of the 13 with the filter
+off, 11 differ by at most 1, and two differ more: 809 on
+\texttt{bfs} and 4,348 on \texttt{sort} (2.0 \% and 0.5 \%).
+I did not resolve the cause. Interaction with BTB misses is
+one hypothesis (a direction the predictor got wrong but a
+BTB miss hid from the pipeline), but it cannot explain the
+run with a negative difference. The tables in this report
+use gem5's count; the component counters are used only to
+split the misses between filter and gshare, and that split
+(125,001 against 10 here) is far larger than any of these
+differences.
 
 Two smaller effects add to the loss:
 
@@ -1560,9 +1564,9 @@ pattern8 & 12.8 & 12.8 & 12.8 & 12.8 & 12.8 & 12.8 & 12.8 &
 \item
   \textbf{Dilution.} \texttt{correlated}'s XOR branch
   depends on the two branches just before it. With 2 history
-  bits gshare learns it and reaches 87.0 MPKI, the TAGE
-  value; every extra bit spreads the same branch over more
-  entries that each need training, and at 24 bits it is
+  bits gshare learns it and reaches 87.0 MPKI, the TAGE-SC-L
+  64 KB value; every extra bit spreads the same branch over
+  more entries that each need training, and at 24 bits it is
   worse than bimodal. This is the problem TAGE's geometric
   history lengths solve.
 \item
@@ -1694,7 +1698,9 @@ record and travels with the branch to fix and commit.
 \item
   \textbf{Results (Icarus 12.0):} 48 / 48 runs pass (12
   configurations $\times$ 4 traces), and 44 / 44 with up to 5
-  wrong-path predictions per misprediction.
+  wrong-path predictions per misprediction (the 11
+  configurations of \texttt{configs.txt}; the RAM-style
+  \texttt{fg512} was not rerun with wrong-path injection).
 \item
   \textbf{Mutation check:} 10 injected bugs are all caught,
   each on at least 3 of the 4 traces: no history restore on
@@ -1757,15 +1763,15 @@ $\sim$1 \% and LUT counts within $\sim$4
 \%. It does lengthen the FPGA predict path by 8--14 levels
 (the saturation check and the output multiplexer sit after
 the filter read). Depth here is a Yosys cell count, not a
-timing result; §13.4--§13.5 time the same design on ASAP7
-cells, after synthesis and after place and route.
-\texttt{src/rtl/cadence/} also holds Genus and Xcelium
-scripts for this single-port RTL; they were supplied but not
-run. The Cadence flow that was run is the two-port one of
-§13.5 (\texttt{src/cva6/pd/}). The hardware result therefore
-agrees with the simulation: the filter is cheap in area, but
-it buys nothing in accuracy on these workloads and may cost
-cycle time.
+timing result; §13.4--§13.5 time the two-port version of
+this design on ASAP7 cells, after synthesis and after place
+and route. \texttt{src/rtl/cadence/} also holds Genus and
+Xcelium scripts for this single-port RTL; they were supplied
+but not run. The Cadence flow that was run is the two-port
+one of §13.5 (\texttt{src/cva6/pd/}). The hardware result
+therefore agrees with the simulation: the filter is cheap in
+area, but it buys nothing in accuracy on these workloads and
+may cost cycle time.
 
 \subsection{13. Filtered gshare in the CVA6
 core}\label{filtered-gshare-in-the-cva6-core}
@@ -1949,7 +1955,7 @@ gshare at equal storage, per workload.}
 \item
   \textbf{Same conclusion as gem5.} At equal storage the
   filter doesn't beat gshare: mean MPKI 26.1 / 22.5 / 28.4
-  against 21.7 / 21.6 / 21.4, and geomean IPC 1.5--2.9 \%
+  against 21.7 / 21.6 / 21.4, and geomean IPC 0.5--2.9 \%
   lower. Every history-based predictor beats the stock BHT
   (31.5 MPKI, IPC 3.6 \% below gshare-256), mainly on the
   pattern loops and \texttt{correlated}.
@@ -2003,7 +2009,10 @@ high-fanout nets, but \textbf{no wires and no cell sizing},
 so absolute numbers are approximate; the place-and-route
 results of §13.5 are the reference. ``Predict'' is the path
 from \texttt{pred\_pc} to \texttt{pred\_taken}, which CVA6
-uses in the fetch cycle.
+uses in the fetch cycle. ``Max clock'' here is 1 / worst
+path, with no I/O budget; it is not comparable with the
+place-and-route clock of §13.5, which fits the predict path
+into 55 \% of the cycle.
 
 \begin{longtable}[]{@{}
   >{\raggedright\arraybackslash}p{(\linewidth - 14\tabcolsep) * \real{0.1250}}
@@ -2124,7 +2133,7 @@ vs gshare
 \endhead
 \bottomrule\noalign{}
 \endlastfoot
-gshare 256 & 339.1 & --- & 328 & --- & 1.68 & +44 & 1.66 &
+gshare 256 & 339.1 & --- & 328 & --- & 1.67 & +44 & 1.66 &
 --- \\
 fgshare 256 & 349.5 & +3.1 \% & 292 & $-$11 \% & 1.89 & +66 &
 1.65 & $-$0.5 \% \\
@@ -2160,7 +2169,7 @@ included.
   its 275 ps budget in 5 of the 9 configurations, but after
   routing it is 292--599 ps in all 9. The predictor's clock
   is therefore set by the predict path, at 0.9--1.9 GHz, and
-  it falls as the table grows (gshare 1.68 $\rightarrow$ 1.35 $\rightarrow$ 1.00
+  it falls as the table grows (gshare 1.67 $\rightarrow$ 1.35 $\rightarrow$ 1.00
   GHz).
 \item
   \textbf{fgshare is no worse than gshare after place and
@@ -2192,11 +2201,13 @@ included.
 \item
   \textbf{The layouts are not DRC-clean:}
   \texttt{verify\_drc} finds 620 (256) to 30,133 (4K)
-  violations, 95--98 \% of them via enclosure on V3 and V5,
-  the rest spacing. \texttt{verifyConnectivity} finds no
-  open signal net, only stubs on the power rails. The
-  numbers above are valid for comparing the configurations;
-  the layouts are not tape-out ready.
+  violations, 95--98 \% of them via enclosure on V3 and V5;
+  the rest are end-of-line and other spacing violations,
+  mostly on M2, plus a few via-in-pin and, at 4K, one short
+  and one cut-spacing violation. \texttt{verifyConnectivity}
+  finds no open signal net, only stubs on the power rails.
+  The numbers above are valid for comparing the
+  configurations; the layouts are not tape-out ready.
 \end{itemize}
 
 \begin{figure}

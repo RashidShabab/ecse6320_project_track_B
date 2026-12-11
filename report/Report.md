@@ -98,7 +98,7 @@ These were the main findings:
   and the other predictors gain 1–2 MPKI over a 64–256× storage range. With little aliasing to remove, halving the
   gshare table to pay for the filter costs more than the filter gains.
 - **History length matters more than filtering.** gshare's best history for `correlated` is 2 bits (87.0 MPKI,
-  matching TAGE) against 99.4 at the default 11 bits.
+  matching TAGE-SC-L 64 KB) against 99.4 at the default 11 bits.
 - **Every misprediction costs about one extra cycle per added front-end stage** (0.97–1.01 on every branch-bound
   workload). A deeper pipeline makes the filter's extra misses more expensive, not less.
 - **The result carries over to real hardware.** Inside the CVA6 core the filter loses for the same two reasons; the
@@ -138,7 +138,7 @@ anomalies, limitations and next steps, and §17–§19 reproducibility, conclusi
 +----------------------------------------+----------------------+------------------------------------------------+
 | **Implementation rigor** (45)          | §5, §6, §12, §13     | - gshare port checked against theory           |
 |                                        |                      | - `filter_size=0` equals gshare                |
-|                                        |                      | - QEMU checksums on all 1,028 main runs        |
+|                                        |                      | - QEMU checksums: 908 gem5 + 120 CVA6 runs     |
 |                                        |                      | - RTL matches gem5 (48/48)                     |
 |                                        |                      | - 10/10 injected bugs caught                   |
 |                                        |                      | - Runs in CVA6, 0 desyncs                      |
@@ -366,7 +366,7 @@ comparison against CVA6's stock BHT was an exploratory follow-up.
 | `compare` | Bimodal fails `correlated`; all fail `random`; the pattern limit sits where the history length says | Supported (§6), except plain TAGE at P = 4 |
 | `size` | Diminishing returns as tables grow | Supported, but returns vanish almost immediately (§7) |
 | `penalty` | Mispredictions cost more with a deeper front end and a bigger window | Depth: supported (§8). Window: no interaction (§8) |
-| `filter` | Filtering helps at small tables on mixes of biased and correlated branches and fades at large tables; it does not help `random` | Mostly not supported: worse on average at every budget; helps only `interp` at the smallest budget and `correlated` at two budgets (§9) |
+| `filter` | Filtering helps at small tables on mixes of biased and correlated branches and fades at large tables; it does not help `random` | Mostly not supported: worse on average at every budget; fg clearly helps only `interp` at the smallest budget and `correlated` at 1K and 16K; nh also helps `bfs` at 1K and 4K and `correlated` at 256 (§9) |
 | `hist` | A long history dilutes short correlations | Supported (§10) |
 
 | Extension | Expectation | Outcome |
@@ -591,10 +591,11 @@ counter can tell the two apart; that would need the filter to compare its own ac
 
 **Two accountings.** The component rows come from the predictor's own counters: it scores its direction decision for each branch at
 commit. They sum to 125,011, three more than gem5's committed-misprediction count (125,008), which counts mispredictions
-in the pipeline. The two accountings are kept separately and do not always agree. Across the 208 `filter` runs the
-component sum differs from gem5's count by −2 to +19 mispredictions in every run with the filter enabled; this is
+in the pipeline. The two accountings are kept separately and do not always agree. Of the 208 FilteredGshareBP runs
+in `filter`, the 195 with the filter on differ from gem5's count by −2 to +19 mispredictions; this is
 small in absolute terms, but relatively large when the counts are tiny (18 against 16 for nh at 1K on `pattern4`).
-The two runs with the filter disabled differ more: by 809 on `bfs` and 4,348 on `sort` (2.0 % and 0.5 %). I did not
+Of the 13 with the filter off, 11 differ by at most 1, and two differ more: 809 on `bfs` and 4,348 on `sort`
+(2.0 % and 0.5 %). I did not
 resolve the cause. Interaction with BTB misses is one hypothesis (a direction the predictor got wrong but a BTB miss
 hid from the pipeline), but it cannot explain the run with a negative difference. The tables in this report use
 gem5's count; the component counters are used only to split the misses between filter and gshare, and that split
@@ -657,7 +658,7 @@ exactly.
 | pattern8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 | 12.8 |
 
 - **Dilution.** `correlated`'s XOR branch depends on the two branches just before it. With 2 history bits gshare
-  learns it and reaches 87.0 MPKI, the TAGE value; every extra bit spreads the same branch over more entries that each
+  learns it and reaches 87.0 MPKI, the TAGE-SC-L 64 KB value; every extra bit spreads the same branch over more entries that each
   need training, and at 24 bits it is worse than bimodal. This is the problem TAGE's geometric history lengths solve.
 - **`bfs` wants a long history** (best at 14 bits, 12.9 vs 21.5 at the default), and `sort` degrades past 14 bits.
 - **gshare never learns `pattern8`** at any length up to 24. With the loop's other branches in each iteration the period
@@ -714,7 +715,8 @@ hardware form of gem5's per-branch history record and travels with the branch to
   count. After each misprediction the testbench issues random wrong-path predictions before the fix, so a match also
   shows the history repair works and the wrong path never trains the tables.
 - **Results (Icarus 12.0):** 48 / 48 runs pass (12 configurations × 4 traces), and 44 / 44 with up to 5 wrong-path
-  predictions per misprediction.
+  predictions per misprediction (the 11 configurations of `configs.txt`; the RAM-style `fg512` was not rerun
+  with wrong-path injection).
 - **Mutation check:** 10 injected bugs are all caught, each on at least 3 of the 4 traces: no history restore on a
   fix, wrong outcome on restore, gshare trained on filtered branches, gshare not trained on filter misses, no
   run-length reset, confidence threshold off by one, filtered branches entering the history in nh (separately at
@@ -736,8 +738,8 @@ Yosys 0.71, two flows: generic gates with flip-flop tables, and Xilinx 7-series 
 
 At equal storage the smaller gshare table offsets the filter's cost in total cell count: cell counts are within ~1 %
 and LUT counts within ~4 %. It does lengthen the FPGA predict path by 8–14 levels (the saturation check and the output multiplexer
-sit after the filter read). Depth here is a Yosys cell count, not a timing result; §13.4–§13.5 time the same design on
-ASAP7 cells, after synthesis and after place and route. `src/rtl/cadence/` also holds Genus and Xcelium scripts for
+sit after the filter read). Depth here is a Yosys cell count, not a timing result; §13.4–§13.5 time the two-port version of
+this design on ASAP7 cells, after synthesis and after place and route. `src/rtl/cadence/` also holds Genus and Xcelium scripts for
 this single-port RTL; they were supplied but not run. The Cadence flow that was run is the two-port one of §13.5
 (`src/cva6/pd/`). The hardware result therefore agrees with the simulation: the filter is cheap in area, but it
 buys nothing in accuracy on these workloads and may cost cycle time.
@@ -818,7 +820,7 @@ the QEMU checksum and 0 desyncs. Conditional MPKI:
 <p class="figure-caption">Figure 12. CVA6: change in conditional MPKI against gshare at equal storage, per workload.</p>
 
 - **Same conclusion as gem5.** At equal storage the filter doesn't beat gshare: mean MPKI 26.1 / 22.5 / 28.4 against
-  21.7 / 21.6 / 21.4, and geomean IPC 1.5–2.9 % lower. Every history-based predictor beats the stock BHT (31.5 MPKI,
+  21.7 / 21.6 / 21.4, and geomean IPC 0.5–2.9 % lower. Every history-based predictor beats the stock BHT (31.5 MPKI,
   IPC 3.6 % below gshare-256), mainly on the pattern loops and `correlated`.
 - **Same mechanisms.** The loop-exit branches of `pattern16`–`pattern64` stay one way for longer than the 3-bit
   confidence (7 repeats), so the filter claims them and mispredicts every exit, doubling MPKI (§9.3). On `correlated`
@@ -844,7 +846,8 @@ with Yosys and ABC, and the mapped netlists were timed with the library's delay 
 script (`src/cva6/pd/sta.py`). The timing includes cell delays, slews and fanout loads, with ideal buffer trees on
 high-fanout nets, but **no wires and no cell sizing**, so absolute numbers are approximate; the place-and-route
 results of §13.5 are the reference. "Predict" is the path from `pred_pc` to
-`pred_taken`, which CVA6 uses in the fetch cycle.
+`pred_taken`, which CVA6 uses in the fetch cycle. "Max clock" here is 1 / worst path, with no I/O budget; it is
+not comparable with the place-and-route clock of §13.5, which fits the predict path into 55 % of the cycle.
 
 | Config | Bits | Flip-flops | Area (µm²) | vs gshare | Predict (ps) | Worst path (ps) | Max clock (GHz) |
 |---|---|---|---|---|---|---|---|
@@ -878,7 +881,7 @@ delay, 20 % output delay, 5 % clock uncertainty), i.e. 275 ps. Timing is post-ro
 
 | Config | Cell area after route (µm²) | vs gshare | Predict path (ps) | vs gshare | Max clock (GHz) | Register paths: slack (ps) | Power (mW) | vs gshare |
 |---|---|---|---|---|---|---|---|---|
-| gshare 256 | 339.1 | — | 328 | — | 1.68 | +44 | 1.66 | — |
+| gshare 256 | 339.1 | — | 328 | — | 1.67 | +44 | 1.66 | — |
 | fgshare 256 | 349.5 | +3.1 % | 292 | −11 % | 1.89 | +66 | 1.65 | −0.5 % |
 | nh 256 | 376.5 | +11.0 % | 331 | +1 % | 1.66 | +52 | 1.69 | +2.3 % |
 | gshare 1K | 1,425.0 | — | 408 | — | 1.35 | +47 | 7.07 | — |
@@ -895,7 +898,7 @@ switching activity (0.2), clock tree included.
 - **Every register-to-register path meets 2 GHz** in all 9 layouts (slack +6 to +66 ps), and so does every hold
   check. Only the same-cycle predict path misses: Genus met its 275 ps budget in 5 of the 9 configurations, but after
   routing it is 292–599 ps in all 9. The predictor's clock is therefore set by the predict path, at 0.9–1.9 GHz, and it
-  falls as the table grows (gshare 1.68 → 1.35 → 1.00 GHz).
+  falls as the table grows (gshare 1.67 → 1.35 → 1.00 GHz).
 - **fgshare is no worse than gshare after place and route**: its predict path is 5–11 % shorter, its area −9.3 % to
   +3.1 % and its power −7 % to −0.5 %. This is a little more favourable than the wire-less Yosys result above
   (where fgshare's 4K predict path was 19 % longer); with one run per configuration, differences of 5–10 % between
@@ -909,7 +912,8 @@ switching activity (0.2), clock tree included.
 - **Power** grows with the flip-flops (about 3.3 mW per 1,000 at 2 GHz): internal 52–57 %, switching 43–48 %,
   leakage about 0.02 % at RVT and the typical corner.
 - **The layouts are not DRC-clean:** `verify_drc` finds 620 (256) to 30,133 (4K) violations, 95–98 % of them via
-  enclosure on V3 and V5, the rest spacing. `verifyConnectivity` finds no open signal net, only stubs on the power
+  enclosure on V3 and V5; the rest are end-of-line and other spacing violations, mostly on M2, plus a few
+  via-in-pin and, at 4K, one short and one cut-spacing violation. `verifyConnectivity` finds no open signal net, only stubs on the power
   rails. The numbers above are valid for comparing the configurations; the layouts are not tape-out ready.
 
 ![ASAP7 layouts of gshare 1K and fgshare 1K](../figures/asap7_layout_1024.png)

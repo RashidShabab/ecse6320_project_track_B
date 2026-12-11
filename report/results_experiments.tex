@@ -130,7 +130,7 @@ budget, and filter size does not matter (32--256 entries all give 21.59).
 \subsection{History length (\texttt{hist})}
 
 gshare with 2,048 counters reaches 87.0\,MPKI on \texttt{correlated} with 2 history bits (the
-TAGE value) against 99.4 at the default 11 bits, and is worse than bimodal at 24 bits;
+TAGE-SC-L 64\,KB value) against 99.4 at the default 11 bits, and is worse than bimodal at 24 bits;
 \texttt{bfs} is best at 14 bits (12.9 against 21.5). The choice of history length moves MPKI
 more than filtering does.
 
@@ -198,7 +198,7 @@ and nh at 256, 1\,K and 4\,K counters, on 12 workloads), all with the QEMU check
 The CVA6 result repeats the gem5 result: \textbf{at equal storage the filter does not beat
 gshare.} Mean conditional MPKI over the 12 workloads is 21.7 / 21.6 / 21.4 for gshare at
 256 / 1\,K / 4\,K counters, against 26.1 / 22.5 / 28.4 for fgshare and 25.6 / 27.4 / 28.5
-for nh; geometric-mean IPC is 1.5--2.9\,\% below gshare's. Every history predictor beats the
+for nh; geometric-mean IPC is 0.5--2.9\,\% below gshare's. Every history predictor beats the
 stock BHT (31.5\,MPKI, IPC 3.6\,\% below gshare-256), mainly on the pattern loops and
 \texttt{correlated}.
 
@@ -282,7 +282,7 @@ storage and its worst path is within 6\,\% of gshare's (1.70 / 1.43 / 1.19\,GHz 
 every configuration the flip-flop count equals the storage budget.
 Synthesized with Genus and placed and routed with Innovus (500\,ps target, extracted wires, a GDS for each),
 every register-to-register path and every hold check meets 2\,GHz in all 9 layouts; only the same-cycle
-predict path misses, and it sets the clock: 1.68 / 1.35 / 1.00\,GHz for gshare and 1.89 / 1.42 / 1.05\,GHz
+predict path misses, and it sets the clock: 1.67 / 1.35 / 1.00\,GHz for gshare and 1.89 / 1.42 / 1.05\,GHz
 for fgshare at 256 / 1\,K / 4\,K counters. After routing fgshare is within $-11$ to $+3$\,\% of gshare in
 area, power and predict delay; nh's predict delay is 47\,\% longer at 1\,K (about 32\,\% lower maximum clock) and about 1\,\% longer at
 the other sizes. Power
