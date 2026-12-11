@@ -130,68 +130,6 @@ To answer it, I:
 In all, 908 gem5 runs and 120 CVA6 runs; every run's output
 checksum matches QEMU.
 
-\textbf{The short answer is no.} At every budget, in gem5
-and in CVA6, the filtered gshare mispredicts more than a
-plain gshare of the same size. It fixes the one case it was
-built for, two branches aliasing in a tiny table, but fails
-on a more common one: branches that are biased \emph{and}
-correlated with history, which gshare had predicted
-perfectly. The filter is cheap in hardware, so the problem
-is accuracy, not cost.
-
-\begin{longtable}[]{@{}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
-  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
-\toprule\noalign{}
-\begin{minipage}[b]{\linewidth}\raggedright
-Question
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Result
-\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
-Setting
-\end{minipage} \\
-\midrule\noalign{}
-\endhead
-\bottomrule\noalign{}
-\endlastfoot
-Does the filter help at equal storage? & \textbf{No.} Mean
-conditional MPKI 24.78 / 21.59 / 25.51 / 20.85 vs gshare
-22.07 / 21.43 / 20.90 / 20.02; IPC 1--5 \% lower & 520 bits
--- 32 Kbit, 13 workloads \\
-Keep filtered branches out of the history too? &
-\textbf{No.} 23.84 / 25.81 / 25.73 / 21.71 MPKI; IPC up to 6
-\% lower & Same budgets \\
-Where the filter does what it should & \texttt{interp} at
-520 bits: 5.0 $\rightarrow$ 0.2 MPKI (aliasing removed) & Smallest
-budget \\
-Where it fails & Loops with long trip counts: exactly 2
-misses per period instead of 1 & Every budget \\
-Best use of the same bits & A larger gshare; better still, a
-tournament predictor (18.0--19.0 MPKI at every size) &
-\texttt{size} sweep \\
-Cost of one misprediction & $\sim$9 cycles on the
-baseline core; \textbf{+1.00 cycle per extra front-end
-stage} & \texttt{compare}, \texttt{penalty} \\
-Hardware cost of the filter & At equal storage within
-$\sim$1 \% of gshare in cells and LUTs, but 8--14
-logic levels deeper on a 7-series FPGA. In ASAP7 7 nm (two
-ports, Yosys): $-$0.3 to +4.8 \% area, same clock; nh
-$\sim$30 \% slower. After place and route
-(Innovus): fgshare $-$11 \% to +3 \% in area, power and
-predict delay; nh up to 47 \% slower (1K) & Yosys 0.71,
-ASAP7, Genus/Innovus \\
-Cost against CVA6's own predictor & With the branch queue
-needed to train at resolve, the cheapest history predictor
-is \textbf{5.2$\times$ the BHT's area} (2,284 vs 438 \textmu{}m²), 85 \% of
-it the queue; for that, $-$31 \% MPKI and +3.8 \% IPC on CVA6
-& ASAP7, CVA6 BHT vs 9 configurations \\
-Does it hold in a real core? & \textbf{Yes, same result.} On
-CVA6, mean MPKI 26.1 / 22.5 / 28.4 vs gshare 21.7 / 21.6 /
-21.4; IPC 1.5--2.9 \% lower; gem5 and CVA6 agree at r =
-0.986 & CVA6 RTL, 3 budgets, 12 workloads \\
-\end{longtable}
-
 These were the main findings:
 
 \begin{itemize}
@@ -247,18 +185,25 @@ These were the main findings:
   history predictor is 5.2$\times$ the BHT's area, mostly queue.
 \end{itemize}
 
-\textbf{How this report is organized.} §3 reviews related
-work and the gap this project addresses, and §4 defines the
-question and the predictor. §5 describes the simulated
-system, the workloads and the correctness checks. §6--§8
-validate the setup and measure table size and misprediction
-cost with existing predictors. §9 is the main experiment,
-filtered gshare against gshare at equal storage, and
-§10--§11 test history length and whether the changes come
-from branches. §12--§13 take the predictor to RTL, into the
-CVA6 core and onto ASAP7 cells. §14--§16 cover anomalies,
-limitations and next steps, and §17--§19 reproducibility,
-conclusions and the AI-use note.
+\textbf{How this report is organized.} Figure 1 shows the
+organization of the report. §3 reviews related work and the
+gap this project addresses, and §4 defines the question and
+the predictor. §5 describes the simulated system, the
+workloads and the correctness checks. §6--§8 validate the
+setup and measure table size and misprediction cost with
+existing predictors. §9 is the main experiment, filtered
+gshare against gshare at equal storage, and §10--§11 test
+history length and whether the changes come from branches.
+§12--§13 take the predictor to RTL, into the CVA6 core and
+onto ASAP7 cells. §14--§16 cover anomalies, limitations and
+next steps, and §17--§19 reproducibility, conclusions and
+the AI-use note.
+
+\begin{figure}
+\centering
+\includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/report_organization.png}
+\caption{Figure 1. Organization of the report.}
+\end{figure}
 
 \clearpage
 \subsection{2. Grading rubric
@@ -437,7 +382,7 @@ assumptions}\label{question-scope-and-assumptions}
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/fgshare_datapath.png}
-\caption{Figure 1. FilteredGshareBP datapath (the same
+\caption{Figure 2. FilteredGshareBP datapath (the same
 structure is built in the RTL, §12).}
 \end{figure}
 
@@ -737,7 +682,7 @@ storage-matched (4 to 512 Kbit); that comes in §7 and §9.
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/compare_cond_mpki.png}
-\caption{Figure 2. Conditional MPKI of nine gem5 predictors
+\caption{Figure 3. Conditional MPKI of nine gem5 predictors
 at default sizes (storage in brackets).}
 \end{figure}
 
@@ -873,7 +818,7 @@ comparison is by storage.
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/size_summary.png}
-\caption{Figure 3. Mean conditional MPKI and geomean IPC vs
+\caption{Figure 4. Mean conditional MPKI and geomean IPC vs
 predictor storage, 13 workloads.}
 \end{figure}
 
@@ -949,7 +894,7 @@ entries (\texttt{penalty}, 208 runs).
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/penalty_depth.png}
-\caption{Figure 4. IPC vs extra front-end cycles, bimodal vs
+\caption{Figure 5. IPC vs extra front-end cycles, bimodal vs
 TAGE-SC-L 64KB.}
 \end{figure}
 
@@ -1000,7 +945,7 @@ by at most 0.1 \%.
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/penalty_rob.png}
-\caption{Figure 5. IPC vs ROB entries.}
+\caption{Figure 6. IPC vs ROB entries.}
 \end{figure}
 
 \textbf{The window does not interact with prediction here.}
@@ -1032,7 +977,7 @@ sweeps at the 1,024 budget.
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/filter_summary.png}
-\caption{Figure 6. Mean conditional MPKI and geomean IPC
+\caption{Figure 7. Mean conditional MPKI and geomean IPC
 relative to gshare, at equal storage.}
 \end{figure}
 
@@ -1085,7 +1030,7 @@ there is no gain to fade.
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/filter_delta.png}
-\caption{Figure 7. Per-workload MPKI change against gshare
+\caption{Figure 8. Per-workload MPKI change against gshare
 at equal storage (blue = better, red = worse).}
 \end{figure}
 
@@ -1226,7 +1171,7 @@ size}\label{sensitivity-confidence-bits-and-filter-size}
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/filter_sensitivity.png}
-\caption{Figure 8. Mean MPKI vs storage for confidence bits
+\caption{Figure 9. Mean MPKI vs storage for confidence bits
 1--5 and filter sizes 32--256, at the 1,024 budget.}
 \end{figure}
 
@@ -1321,8 +1266,8 @@ gshare with 2,048 counters and 1 to 24 history bits
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/hist_mpki.png}
-\caption{Figure 9. gshare conditional MPKI vs history length
-(2,048 counters; default 11 bits).}
+\caption{Figure 10. gshare conditional MPKI vs history
+length (2,048 counters; default 11 bits).}
 \end{figure}
 
 \begin{longtable}[]{@{}
@@ -1746,7 +1691,7 @@ nh 4K
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/cva6_summary.png}
-\caption{Figure 10. CVA6: mean conditional MPKI and geomean
+\caption{Figure 11. CVA6: mean conditional MPKI and geomean
 IPC (relative to gshare at the same budget) against
 storage.}
 \end{figure}
@@ -1754,7 +1699,7 @@ storage.}
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/cva6_delta.png}
-\caption{Figure 11. CVA6: change in conditional MPKI against
+\caption{Figure 12. CVA6: change in conditional MPKI against
 gshare at equal storage, per workload.}
 \end{figure}
 
@@ -1786,7 +1731,7 @@ gshare at equal storage, per workload.}
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/cva6_vs_gem5.png}
-\caption{Figure 12. The same predictor, budget and workload
+\caption{Figure 13. The same predictor, budget and workload
 in gem5 (O3) and on CVA6 (RTL).}
 \end{figure}
 
@@ -2006,7 +1951,7 @@ included.
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{report_figures/asap7_layout_1024.png}
-\caption{Figure 13. Routed ASAP7 layouts at the same storage
+\caption{Figure 14. Routed ASAP7 layouts at the same storage
 (2,058 bits): gshare with 1,024 counters (core 2,002 \textmu{}m²)
 and fgshare with 512 counters and a 256-entry filter (core
 2,015 \textmu{}m²), each about 45 $\times$ 45 \textmu{}m. Inputs on the left,
@@ -2305,14 +2250,14 @@ and the Genus/Innovus reports and logs as
 \texttt{results/raw\_pd\_20261210.tar.xz}; for CVA6 only
 each run's console output is kept (the testbench's
 instruction traces, 141 GB, were deleted). The full layout
-is in the README. Figure 14 shows every experiment in the
+is in the README. Figure 15 shows every experiment in the
 order it was run, including the runs that were superseded
 and why.
 
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth,height=0.80\textheight,keepaspectratio]{report_figures/experiment_timeline.png}
-\caption{Figure 14. Experiments in chronological order.
+\caption{Figure 15. Experiments in chronological order.
 Solid boxes completed; dashed boxes were superseded or
 stopped. Arrows mark a result that led to the next run.}
 \end{figure}

@@ -49,16 +49,16 @@ make parse                                      # results/raw/<exp>/ -> results/
 make plots                                      # -> figures/*.png (needs matplotlib)
 make report                                     # -> report/Report.tex, Report.pdf (needs pandoc, pdflatex)
 
-# 5. RTL (optional): Icarus Verilog 12, Yosys >= 0.10
+# 5. RTL: Icarus Verilog 12, Yosys >= 0.10
 make rtl-sim rtl-synth
 
-# 6. CVA6 (optional): CVA6 at ba7dec142 + src/cva6/patches/0001-fgshare-bp.patch,
+# 6. CVA6: CVA6 at ba7dec142 + src/cva6/patches/0001-fgshare-bp.patch,
 #    Verilator model built with `make verilate defines=FGSHARE_BP`; see src/cva6/README.md
 make -C src/cva6/sw                             # bare-metal workloads (riscv-none-elf-gcc)
 python3 scripts/run_cva6.py -j10                # 120 runs, ~2.3 GB of memory each
 python3 analysis/parse_cva6.py && python3 analysis/plot_cva6.py
 
-# 7. ASAP7 synthesis (optional): ASAP7_ROOT = asap7sc7p5t_28 with LIB/NLDM/*.lib unpacked
+# 7. ASAP7 synthesis: ASAP7_ROOT = asap7sc7p5t_28 with LIB/NLDM/*.lib unpacked
 cd src/cva6/pd && ./yosys_asap7.sh && python3 yosys_summary.py
 # 8. CVA6's BHT vs the predictor with its branch queue (needs sv2v and CVA6_BP)
 ./synth_cva6_bp.sh && python3 yosys_summary.py
@@ -207,10 +207,11 @@ workloads).
 | `plot_hist.py` | `hist_mpki.png` | gshare MPKI vs history length |
 | `plot_size.py` | `size_summary.png`, `size_mpki.png` | Predictors vs storage: mean and per workload |
 | `plot_penalty.py` | `penalty_depth.png`, `penalty_rob.png` | IPC vs extra front-end cycles and ROB size |
-| `plot_diagram.py` | `fgshare_datapath.png` | FilteredGshareBP datapath (report Figure 1) |
+| `plot_diagram.py` | `fgshare_datapath.png` | FilteredGshareBP datapath (report Figure 2) |
 | `parse_cva6.py` | — | CVA6 console output → `results/processed/cva6.csv`; checksum and desync check |
 | `plot_cva6.py` | `cva6_summary.png`, `cva6_delta.png`, `cva6_vs_gem5.png` | CVA6 MPKI and IPC vs storage, per-workload change, CVA6 vs gem5 |
 | `plot_timeline.py` | `experiment_timeline.png` / `.drawio` | Every experiment in the order it was run |
+| `plot_organization.py` | `report_organization.png` | Organization of the report (report Figure 1) |
 | — | `filtered_gshare_module.drawio` | Editable block diagram of the RTL module and its pins |
 
 Each plot script also prints the numbers behind its figure. Run them from `analysis/` or with `make plots`.

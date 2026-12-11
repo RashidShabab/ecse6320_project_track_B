@@ -87,23 +87,6 @@ To answer it, I:
 
 In all, 908 gem5 runs and 120 CVA6 runs; every run's output checksum matches QEMU.
 
-**The short answer is no.** At every budget, in gem5 and in CVA6, the filtered gshare mispredicts more than a plain
-gshare of the same size. It fixes the one case it was built for, two branches aliasing in a tiny table, but fails on
-a more common one: branches that are biased *and* correlated with history, which gshare had predicted perfectly. The
-filter is cheap in hardware, so the problem is accuracy, not cost.
-
-| Question | Result | Setting |
-|---|---|---|
-| Does the filter help at equal storage? | **No.** Mean conditional MPKI 24.78 / 21.59 / 25.51 / 20.85 vs gshare 22.07 / 21.43 / 20.90 / 20.02; IPC 1–5 % lower | 520 bits – 32 Kbit, 13 workloads |
-| Keep filtered branches out of the history too? | **No.** 23.84 / 25.81 / 25.73 / 21.71 MPKI; IPC up to 6 % lower | Same budgets |
-| Where the filter does what it should | `interp` at 520 bits: 5.0 → 0.2 MPKI (aliasing removed) | Smallest budget |
-| Where it fails | Loops with long trip counts: exactly 2 misses per period instead of 1 | Every budget |
-| Best use of the same bits | A larger gshare; better still, a tournament predictor (18.0–19.0 MPKI at every size) | `size` sweep |
-| Cost of one misprediction | ~9 cycles on the baseline core; **+1.00 cycle per extra front-end stage** | `compare`, `penalty` |
-| Hardware cost of the filter | At equal storage within ~1 % of gshare in cells and LUTs, but 8–14 logic levels deeper on a 7-series FPGA. In ASAP7 7 nm (two ports, Yosys): −0.3 to +4.8 % area, same clock; nh ~30 % slower. After place and route (Innovus): fgshare −11 % to +3 % in area, power and predict delay; nh up to 47 % slower (1K) | Yosys 0.71, ASAP7, Genus/Innovus |
-| Cost against CVA6's own predictor | With the branch queue needed to train at resolve, the cheapest history predictor is **5.2× the BHT's area** (2,284 vs 438 µm²), 85 % of it the queue; for that, −31 % MPKI and +3.8 % IPC on CVA6 | ASAP7, CVA6 BHT vs 9 configurations |
-| Does it hold in a real core? | **Yes, same result.** On CVA6, mean MPKI 26.1 / 22.5 / 28.4 vs gshare 21.7 / 21.6 / 21.4; IPC 1.5–2.9 % lower; gem5 and CVA6 agree at r = 0.986 | CVA6 RTL, 3 budgets, 12 workloads |
-
 These were the main findings:
 
 - **The filter does not pay for itself on these workloads.** At every budget the storage-matched filtered gshare has
@@ -128,12 +111,16 @@ These were the main findings:
   same-cycle predict path sets the clock (0.9–1.9 GHz), and fgshare stays level with gshare. Against CVA6's own 384-bit BHT, the real cost is the branch queue
   that training at resolve needs: the cheapest history predictor is 5.2× the BHT's area, mostly queue.
 
-**How this report is organized.** §3 reviews related work and the gap this project addresses, and §4 defines the
+**How this report is organized.** Figure 1 shows the organization of the report. §3 reviews related work and the gap this project addresses, and §4 defines the
 question and the predictor. §5 describes the simulated system, the workloads and the correctness checks. §6–§8
 validate the setup and measure table size and misprediction cost with existing predictors. §9 is the main
 experiment, filtered gshare against gshare at equal storage, and §10–§11 test history length and whether the changes
 come from branches. §12–§13 take the predictor to RTL, into the CVA6 core and onto ASAP7 cells. §14–§16 cover
 anomalies, limitations and next steps, and §17–§19 reproducibility, conclusions and the AI-use note.
+
+![Organization of the report](../figures/report_organization.png)
+
+<p class="figure-caption">Figure 1. Organization of the report.</p>
 
 ## 2. Grading rubric coverage
 
@@ -200,7 +187,7 @@ gshare still uses the old interface and cannot be attached to a CPU, and there i
 
 ![FilteredGshareBP datapath](../figures/fgshare_datapath.png)
 
-<p class="figure-caption">Figure 1. FilteredGshareBP datapath (the same structure is built in the RTL, §12).</p>
+<p class="figure-caption">Figure 2. FilteredGshareBP datapath (the same structure is built in the RTL, §12).</p>
 
 Each **filter entry**, indexed by PC, holds the branch's last outcome and a run-length counter of `filter_conf_bits`
 bits (default 3). The counter counts repeats of the last outcome and resets to zero when the direction changes.
@@ -319,7 +306,7 @@ Nine gem5 predictors at their default sizes, 13 workloads (`compare`, 117 runs).
 
 ![Conditional MPKI heatmap](../figures/compare_cond_mpki.png)
 
-<p class="figure-caption">Figure 2. Conditional MPKI of nine gem5 predictors at default sizes (storage in brackets).</p>
+<p class="figure-caption">Figure 3. Conditional MPKI of nine gem5 predictors at default sizes (storage in brackets).</p>
 
 | Predictor | Kbit | random | biased | corr. | pat4 | pat8 | pat16 | pat64 | sort | bfs | Mean | IPC |
 |-------------|----|----|----|----|----|----|----|----|----|----|----|----|
@@ -366,7 +353,7 @@ things for different predictors, the comparison is by storage.
 
 ![Predictors vs storage](../figures/size_summary.png)
 
-<p class="figure-caption">Figure 3. Mean conditional MPKI and geomean IPC vs predictor storage, 13 workloads.</p>
+<p class="figure-caption">Figure 4. Mean conditional MPKI and geomean IPC vs predictor storage, 13 workloads.</p>
 
 | Storage | bimodal | gshare | bi-mode | tournament |
 |---|---|---|---|---|
@@ -392,7 +379,7 @@ entries (`penalty`, 208 runs).
 
 ![IPC vs extra front-end cycles](../figures/penalty_depth.png)
 
-<p class="figure-caption">Figure 4. IPC vs extra front-end cycles, bimodal vs TAGE-SC-L 64KB.</p>
+<p class="figure-caption">Figure 5. IPC vs extra front-end cycles, bimodal vs TAGE-SC-L 64KB.</p>
 
 | Configuration | Bimodal geomean IPC | TAGE-SC-L geomean IPC | TAGE-SC-L / bimodal |
 |---|---|---|---|
@@ -414,7 +401,7 @@ Workloads without mispredictions (`sorted`, `ptrchase`) change by at most 0.1 %.
 
 ![IPC vs ROB entries](../figures/penalty_rob.png)
 
-<p class="figure-caption">Figure 5. IPC vs ROB entries.</p>
+<p class="figure-caption">Figure 6. IPC vs ROB entries.</p>
 
 **The window does not interact with prediction here.** 128 entries are already enough and 512 add nothing. Shrinking
 to 64 entries costs `bfs` 33 %, `interp` 26 %, `sorted` 10 % and `biased` 8 %, equally for both predictors, so the
@@ -435,7 +422,7 @@ budget.
 
 ![Filter summary](../figures/filter_summary.png)
 
-<p class="figure-caption">Figure 6. Mean conditional MPKI and geomean IPC relative to gshare, at equal storage.</p>
+<p class="figure-caption">Figure 7. Mean conditional MPKI and geomean IPC relative to gshare, at equal storage.</p>
 
 | Budget | Bits | gshare | fg | nh | IPC fg / gshare | IPC nh / gshare |
 |---|---|---|---|---|---|---|
@@ -452,7 +439,7 @@ gain to fade.
 
 ![MPKI change vs gshare](../figures/filter_delta.png)
 
-<p class="figure-caption">Figure 7. Per-workload MPKI change against gshare at equal storage (blue = better, red = worse).</p>
+<p class="figure-caption">Figure 8. Per-workload MPKI change against gshare at equal storage (blue = better, red = worse).</p>
 
 | Workload | 256: g / fg / nh | 1,024 | 4,096 | 16,384 |
 |---|---|---|---|---|
@@ -517,7 +504,7 @@ Two smaller effects add to the loss:
 
 ![Filter sensitivity](../figures/filter_sensitivity.png)
 
-<p class="figure-caption">Figure 8. Mean MPKI vs storage for confidence bits 1–5 and filter sizes 32–256, at the 1,024 budget.</p>
+<p class="figure-caption">Figure 9. Mean MPKI vs storage for confidence bits 1–5 and filter sizes 32–256, at the 1,024 budget.</p>
 
 | Confidence bits | 1 | 2 | 3 (default) | 4 | 5 | gshare |
 |---|---|---|---|---|---|---|
@@ -552,7 +539,7 @@ exactly.
 
 ![MPKI vs history length](../figures/hist_mpki.png)
 
-<p class="figure-caption">Figure 9. gshare conditional MPKI vs history length (2,048 counters; default 11 bits).</p>
+<p class="figure-caption">Figure 10. gshare conditional MPKI vs history length (2,048 counters; default 11 bits).</p>
 
 | Workload | 1 | 2 | 4 | 6 | 8 | 11 | 14 | 18 | 24 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -715,11 +702,11 @@ the QEMU checksum and 0 desyncs. Conditional MPKI:
 
 ![CVA6 summary](../figures/cva6_summary.png)
 
-<p class="figure-caption">Figure 10. CVA6: mean conditional MPKI and geomean IPC (relative to gshare at the same budget) against storage.</p>
+<p class="figure-caption">Figure 11. CVA6: mean conditional MPKI and geomean IPC (relative to gshare at the same budget) against storage.</p>
 
 ![CVA6 per-workload change](../figures/cva6_delta.png)
 
-<p class="figure-caption">Figure 11. CVA6: change in conditional MPKI against gshare at equal storage, per workload.</p>
+<p class="figure-caption">Figure 12. CVA6: change in conditional MPKI against gshare at equal storage, per workload.</p>
 
 - **Same conclusion as gem5.** At equal storage the filter doesn't beat gshare: mean MPKI 26.1 / 22.5 / 28.4 against
   21.7 / 21.6 / 21.4, and geomean IPC 1.5–2.9 % lower. Every history-based predictor beats the stock BHT (31.5 MPKI,
@@ -733,7 +720,7 @@ the QEMU checksum and 0 desyncs. Conditional MPKI:
 
 ![CVA6 vs gem5](../figures/cva6_vs_gem5.png)
 
-<p class="figure-caption">Figure 12. The same predictor, budget and workload in gem5 (O3) and on CVA6 (RTL).</p>
+<p class="figure-caption">Figure 13. The same predictor, budget and workload in gem5 (O3) and on CVA6 (RTL).</p>
 
 **Agreement between the two models.** Over the 108 matching predictor/budget/workload points, log MPKI correlates
 at r = 0.986, although the cores differ (out-of-order vs in-order, train at commit vs at resolve), the binaries differ
@@ -814,7 +801,7 @@ switching activity (0.2), clock tree included.
 
 ![ASAP7 layouts of gshare 1K and fgshare 1K](../figures/asap7_layout_1024.png)
 
-<p class="figure-caption">Figure 13. Routed ASAP7 layouts at the same storage (2,058 bits): gshare with 1,024 counters (core 2,002 µm²) and fgshare with 512 counters and a 256-entry filter (core 2,015 µm²), each about 45 × 45 µm. Inputs on the left, outputs on the right, clock and reset at the top.</p>
+<p class="figure-caption">Figure 14. Routed ASAP7 layouts at the same storage (2,058 bits): gshare with 1,024 counters (core 2,002 µm²) and fgshare with 512 counters and a 256-entry filter (core 2,015 µm²), each about 45 × 45 µm. Inputs on the left, outputs on the right, clock and reset at the top.</p>
 
 ### 13.5 Against CVA6's own predictor
 
@@ -939,12 +926,12 @@ python3 scripts/run_cva6.py -j10 && python3 analysis/parse_cva6.py && python3 an
 Every experiment's per-run results are in `results/processed/<experiment>.csv` (one row per run, with the checksum
 check and storage bits), the sweep logs in `results/logs/`, and the figures in `figures/`. Raw gem5 output (785 MB) is in
 the repository as `results/raw_20261210.tar.xz` (12 MB), and the Genus/Innovus reports and logs as `results/raw_pd_20261210.tar.xz`; for CVA6 only each run's console output is kept (the testbench's instruction traces, 141 GB,
-were deleted). The full layout is in the README. Figure 14 shows every experiment in the order it was run, including
+were deleted). The full layout is in the README. Figure 15 shows every experiment in the order it was run, including
 the runs that were superseded and why.
 
 ![Experiment timeline](../figures/experiment_timeline.png)
 
-<p class="figure-caption">Figure 14. Experiments in chronological order. Solid boxes completed; dashed boxes were superseded or stopped. Arrows mark a result that led to the next run.</p>
+<p class="figure-caption">Figure 15. Experiments in chronological order. Solid boxes completed; dashed boxes were superseded or stopped. Arrows mark a result that led to the next run.</p>
 
 ## 18. Conclusion and lessons learned
 
