@@ -292,4 +292,4 @@ now sets both to max(5, decodeToRenameDelay); this only sizes the buffers, and d
 
 ### Status, 2026-12-11
 All experiments are finished: gem5, standalone RTL, CVA6, and ASAP7 synthesis and place and
-route. These three documents (proposal, notes, AI-use note) are final.
+route. These two documents (proposal, notes) are final; the AI-use note is report §19.
