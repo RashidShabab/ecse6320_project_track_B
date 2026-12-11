@@ -52,7 +52,7 @@
 
 A pipelined processor fetches instructions long before it knows where a branch goes, so it guesses. A wrong guess
 discards everything fetched after the branch. On the out-of-order core simulated here that costs about 9 cycles per
-misprediction, and every extra front-end stage adds one more (§8). The direction predictor, which guesses taken or
+misprediction, and every extra front-end stage adds one more (§8, §11). The direction predictor, which guesses taken or
 not taken for each conditional branch, is a small table that must answer in the fetch cycle. Its size is limited by
 area and by how far its signals can travel in one cycle, not by what would be ideal. The question for a designer is
 therefore never only "which predictor is most accurate" but "which is most accurate **for a given number of bits**".
@@ -84,8 +84,6 @@ To answer it, I:
   of CVA6** [17], an open-source RV64GC core, where it ran the same workloads on the cycle-accurate RTL model;
 - **measured its hardware cost** on ASAP7 7 nm cells [18], first with Yosys and then through Cadence Genus and
   Innovus to a routed layout, and against CVA6's own branch predictor.
-
-In all, 908 gem5 runs and 120 CVA6 runs; every run's output checksum matches QEMU.
 
 These were the main findings:
 
@@ -207,7 +205,7 @@ gshare still uses the old interface and cannot be attached to a CPU, and there i
 - **Scope.** Conditional direction prediction only. The BTB, return-address stack and indirect predictor are the same
   in every configuration, and storage counts only the conditional predictor.
 - **Assumptions.** One out-of-order RISC-V core in gem5 syscall-emulation mode; kernels measured in a region of
-  interest without OS effects; predictor storage as a cost proxy (§12 adds a gate-level estimate).
+  interest without OS effects; predictor storage as a cost proxy (§12–§13 add gate-level and layout estimates).
 - **Baselines.** gshare at the same storage (the strawman the filter must beat), bimodal (no history), tournament and
   bi-mode (classic interference fixes). **Upper reference:** TAGE-SC-L 64KB. There is no oracle predictor in gem5; the
   `sorted` and short-period `pattern` workloads act as near-oracle cases where every history-based predictor should reach
@@ -254,7 +252,7 @@ drops it the moment it changes direction, which is cheaper to get wrong. This ch
 
 | Item | Value |
 |---|---|
-| Simulator | gem5 v26.0 stable (commit 9d36889) + 2 project patches, `build/RISCV/gem5.opt` |
+| Simulator | gem5 [16] v26.0 stable (commit 9d36889) + 2 project patches, `build/RISCV/gem5.opt` |
 | Simulated core | RISC-V O3 (gem5 standard library `SimpleProcessor`), 3 GHz, ROB 192, default widths; SE mode, 1 core |
 | Simulated memory | 32 KiB L1I, 32 KiB L1D, 512 KiB private L2, dual-channel DDR4-2400 |
 | Branch unit | gem5 defaults for BTB, RAS and indirect predictor; `instShiftAmt = 1` (rv64gc has 2-byte instructions) |
@@ -399,7 +397,7 @@ things for different predictors, the comparison is by storage.
 - **Returns diminish almost at once.** Bimodal does not change at all from 0.1 to 16 KB, and the others gain 1–2 MPKI
   over a 64–256× range. These kernels have tens of static branches, so even the smallest table rarely aliases. Most of
   the remaining mean is irreducible here: `random` ~77, `correlated` 87–130, `sort` ~38, `biased` 16 MPKI.
-- **Tournament is best at every storage point**, 1.3–1.9 MPKI below gshare, because its local history learns `pattern8`
+- **Tournament is best at every storage point**, 1.2–1.9 MPKI below gshare, because its local history learns `pattern8`
   (0.0 vs 12.8 for gshare and bi-mode at every size).
 - **The only capacity effect is `bfs`:** gshare drops from 20.7 to 10.5 MPKI between 1 and 4 KB, the others at ~12 KB.
 - **The smallest gshare aliases on `interp`** (5.0 vs 0.2 MPKI), which alone lowers its mean IPC from 2.39 to 2.30.
@@ -660,8 +658,8 @@ Yosys 0.71, two flows: generic gates with flip-flop tables, and Xilinx 7-series 
 | gshare 4,096 | 8,204 | 53,977 | 24 | 128 | 64 | 47 |
 | filtered 2,048 + 1,024 | 8,204 | 53,563 | 22 | 123 | 64 | 61 |
 
-At equal storage the filter costs no extra logic: halving the gshare table pays for it, and cell and LUT counts are
-within ~1 %. It does lengthen the FPGA predict path by 8–14 levels (the saturation check and the output multiplexer
+At equal storage the filter costs no extra logic: halving the gshare table pays for it, cell counts are within ~1 %
+and LUT counts within ~4 %. It does lengthen the FPGA predict path by 8–14 levels (the saturation check and the output multiplexer
 sit after the filter read). Depth here is a Yosys cell count, not a timing result; §13.4 times the same design on ASAP7
 cells, after place and route. The hardware result therefore agrees with the simulation: the filter is cheap in area, but it
 buys nothing in accuracy on these workloads and may cost cycle time.
@@ -765,7 +763,8 @@ are listed in §14.
 The two-port predictor block was mapped onto the ASAP7 7 nm predictive standard cells [18] (RVT, typical corner)
 with Yosys and ABC, and the mapped netlists were timed with the library's delay tables by a small static timing
 script (`src/cva6/pd/sta.py`). The timing includes cell delays, slews and fanout loads, with ideal buffer trees on
-high-fanout nets, but **no wires**, so absolute numbers are optimistic. "Predict" is the path from `pred_pc` to
+high-fanout nets, but **no wires and no cell sizing**, so absolute numbers are approximate; the place-and-route
+results below are the reference. "Predict" is the path from `pred_pc` to
 `pred_taken`, which CVA6 uses in the fetch cycle.
 
 | Config | Bits | Flip-flops | Area (µm²) | vs gshare | Predict (ps) | Worst path (ps) | Max clock (GHz) |
@@ -893,9 +892,9 @@ geometric mean.
    16,384 budget (14 bits) comes close to.
 4. **`biased` and `bfs` at the 16,384 budget:** fg makes `biased` worse (16.1 → 20.8) and nh makes `bfs` worse
    (10.5 → 19.0), at the budget where filtering should matter least. Not explained.
-5. **Two gaps between gem5 and CVA6** (§13.3). fgshare at 4 K counters is worse on CVA6 than in gem5 on the pattern
-   loops (`pattern8` nh: 25.6 in gem5, 41.6 on CVA6). And gem5's gshare at 256 counters on `interp` gives 5.04 MPKI,
-   against 0.18–0.19 at every other size and on CVA6. Neither was investigated.
+5. **Two gaps between gem5 and CVA6** (§13.3). The filtered predictors at 4 K counters are worse on CVA6 than in gem5 on
+   the pattern loops (`pattern8`: fg 25.6 → 35.5, nh 25.6 → 41.6). And gem5's gshare at 256 counters on `interp` gives
+   5.04 MPKI, against 0.2 at every other size in gem5 and 0.16–0.19 on CVA6. Neither was investigated.
 
 ## 15. Limitations
 
@@ -939,6 +938,9 @@ geometric mean.
 
 ## 17. Reproducibility
 
+The main steps are below; the README lists every step, including unpacking the raw archives and the ASAP7
+synthesis and place-and-route flows.
+
 ```bash
 # gem5 v26 stable with both patches
 cd ~/gem5 && git checkout -b bp-project 9d36889
@@ -959,7 +961,7 @@ python3 scripts/run_cva6.py -j10 && python3 analysis/parse_cva6.py && python3 an
 Every experiment's per-run results are in `results/processed/<experiment>.csv` (one row per run, with the checksum
 check and storage bits), the sweep logs in `results/logs/`, and the figures in `figures/`. Raw gem5 output (785 MB) is in
 the repository as `results/raw_20261210.tar.xz` (12 MB), and the Genus/Innovus reports and logs as `results/raw_pd_20261210.tar.xz`; for CVA6 only each run's console output is kept (the testbench's instruction traces, 141 GB,
-were deleted). The full layout is in the README. Figure 15 shows every experiment in the order it was run, including
+were deleted). The full repository layout is in the README. Figure 15 shows every experiment in the order it was run, including
 the runs that were superseded and why.
 
 ![Experiment timeline](../figures/experiment_timeline.png)
