@@ -1,4 +1,6 @@
-# Track B – Filtering Biased Branches out of gshare (gem5, RISC-V)
+# Filtering Biased Branches out of gshare
+
+*A storage-matched study in gem5 (RISC-V), with RTL in the CVA6 core and an ASAP7 7 nm layout*
 
 This project was completed for ECSE 6320: Advanced Computer Systems (Track B, Topic 4: gem5-based
 branch prediction and speculation). It asks whether, **at a fixed predictor storage budget**, it pays
@@ -10,6 +12,11 @@ predictor was then built into the frontend of the CVA6 RISC-V core and run on it
 Verilator model (120 runs), synthesized onto the ASAP7 7 nm standard cells, and placed and routed
 to GDS with Cadence Genus/Innovus.
 Full environment: `env/`.
+
+![Routed ASAP7 layouts of gshare 1K and fgshare 1K](figures/asap7_layout_1024.png)
+
+*Routed ASAP7 7 nm layouts at the same storage (2,058 bits): gshare with 1,024 counters and fgshare with
+512 counters and a 256-entry filter, each about 45 × 45 µm (Cadence Innovus; report §13.4).*
 
 ## Report
 
