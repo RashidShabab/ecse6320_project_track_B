@@ -156,7 +156,7 @@ log `results/logs/cva6_run.log`). Conditional MPKI:
 | **mean** | **31.54** | **21.71** | **26.11** | **25.57** | **21.58** | **22.48** | **27.40** | **21.43** | **28.39** | **28.47** |
 
 - **Same conclusion as gem5:** at equal storage the filter doesn't beat gshare. Mean MPKI is
-  21.4–21.7 for gshare against 22.5–28.4 for fgshare, and geomean IPC is 1.5–2.9 % lower.
+  21.4–21.7 for gshare against 22.5–28.4 for fgshare, and geomean IPC is 0.5–2.9 % lower.
   Every history predictor beats the stock BHT (31.5 MPKI).
 - **Where it loses:**
   - Loop exits in `pattern16`–`pattern64` repeat for longer than the 3-bit confidence

@@ -164,7 +164,7 @@ to GDS; 4x-scaled LEF/Quantus, areas divided by 16. `python3 collect.py` →
 
 | Config | Genus area (µm²) | Genus slack | Cell area after route (µm²) | Predict path (ps) | reg2reg slack (ps) | Hold slack (ps) | Max clock (GHz) | Power (mW) | DRC |
 |---|---|---|---|---|---|---|---|---|---|
-| g256 | 297.8 | 0 | 339.1 | 328 | +44 | +70 | 1.68 | 1.66 | 620 |
+| g256 | 297.8 | 0 | 339.1 | 328 | +44 | +70 | 1.67 | 1.66 | 620 |
 | fg256 | 318.4 | 0 | 349.5 | 292 | +66 | +74 | 1.89 | 1.65 | 659 |
 | fgnh256 | 332.0 | 0 | 376.5 | 331 | +52 | +69 | 1.66 | 1.69 | 691 |
 | g1024 | 1,200.0 | 0 | 1,425.0 | 408 | +47 | +74 | 1.35 | 7.07 | 4,604 |
@@ -179,10 +179,12 @@ to GDS; 4x-scaled LEF/Quantus, areas divided by 16. `python3 collect.py` →
   (55 % of the cycle). Predict path = 275 ps − its slack; max clock = the clock at which it
   fits in 55 %. All register-to-register paths and all hold checks meet 500 ps.
 - **fgshare vs gshare:** predict path 5–11 % shorter, area −9.3 % to +3.1 %, power −7 % to
-  −0.5 %. **nh** is 47 % slower and 17 % larger at 1K, within about 1 % in delay at 256 and 4K.
+  −0.5 %. **nh** has a 47 % longer predict path (about 32 % lower
+  max clock) and is 17 % larger at 1K, within about 1 % in delay at 256 and 4K.
 - **Power:** vectorless (default activity 0.2), 2 GHz, 0.7 V, clock tree included; internal
   52–57 %, switching 43–48 %, leakage ~0.02 %.
-- **DRC:** 95–98 % are VIAENCLOSURE on V3/V5, the rest spacing; `verifyConnectivity` finds
+- **DRC:** 95–98 % are VIAENCLOSURE on V3/V5; the rest are end-of-line and other spacing
+  violations, mostly on M2, plus a few via-in-pin and, at 4K, one short and one cut-spacing; `verifyConnectivity` finds
   only power-rail stubs, no open signal nets. Not tape-out clean.
 - **Area check:** Innovus cell area is 1.10–1.29x the Genus area (buffers, timing repair, clock
   tree), which confirms the 16x scale correction; density after route 66–77 %.
@@ -199,6 +201,12 @@ to GDS; 4x-scaled LEF/Quantus, areas divided by 16. `python3 collect.py` →
   column). The Innovus regexes in `collect.py` and the 16x area scaling were checked
   against the reports of the first full run. Innovus prints Tcl `puts` only to stdout,
   so `run_pd.sh` checks `build/<cfg>/innovus.stdout` for PD-DONE.
+- **Innovus 25.1 changes to `innovus.tcl`** (after the first run, commit 12ab6b3): clock
+  tree synthesis uses `clock_opt_design` instead of `ccopt_design`; routing is limited to
+  M2–M6 (`setDesignMode -topRoutingLayer M6 -bottomRoutingLayer M2`); `add_tracks
+  -honor_pitch` creates the routing tracks at the LEF pitch; NanoRoute runs with
+  `-routeWithViaInPin true` and litho minimization on every layer; and `verify_drc` runs
+  with `-limit 100000` so the reported violation counts are not capped.
 
 - **Constraints** (`constraints.sdc`): the predict path is combinational, as in CVA6's
   fetch stage. The I/O delays and clock uncertainty leave it 55 % of the cycle. Training and history updates are
