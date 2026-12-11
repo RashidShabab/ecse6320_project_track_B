@@ -996,21 +996,22 @@ Lessons:
 
 I used Claude (Anthropic) through Claude Code as a coding, analysis and writing assistant inside the project folder.
 I set the question and scope and made each decision listed below; Claude wrote most of the code and text, ran the
-tools, and reported results back for those decisions.
+tools, and reported results back for those decisions. I verified its work, checked the results, and gave further
+inputs and directions from my own knowledge.
 
 ### 19.1 Division of work
 
 | Stage | What the AI did | What I decided or did |
 |---|---|---|
-| Proposal and design | Drafted the proposal (gshare port plus a storage-matched filtered gshare) | Chose Topic 4, RISC-V and a solo project; approved the proposal |
-| gshare port (0001) | Wrote the port to the gem5 v26 interface and its validation against theory | Approved the port as step 1 of the modification |
-| FilteredGshareBP (0002) | Wrote the C++ predictor, SimObject, `apply.py` and unit tests from the proposal's design | Approved the design and the storage-matching rule |
-| Workloads and config | Wrote the 7 kernels with a predicted outcome for each, the gem5 config script and the QEMU checksum check | — |
-| Experiments | Wrote `run_matrix.py`, ran the sweeps and checked every checksum | Agreed the order of the experiments |
-| RTL | Wrote the SystemVerilog predictor, testbench, vector generator, Python transcription and synthesis scripts; ran simulation, mutation tests, lint and synthesis | Asked for the RTL path and for an editable block diagram of the module |
-| CVA6 integration | Wrote the two-port predictor, the CVA6 changes, branch queue, bare-metal runtime, sweep runner, parser and plots; found and fixed the two-port depth problem | Asked for the CVA6 integration; reduced the matrix (dropped the 16 K budget and `ptrchase`); chose 10 parallel runs; approved the counting-sort setup for `sorted` |
-| Physical design | Wrote the Cadence Genus/Innovus flow and fixed it after the first run, and the Yosys ASAP7 flow with its timing script; ran the 9 Yosys syntheses, and the CVA6 BHT and queued-predictor syntheses with `sv2v`; parsed and summarized the Innovus reports | Chose ASAP7 as the cell library and the predictor block (not all of CVA6) as the scope; asked for the comparison with CVA6's own BHT; ran Genus and Innovus on the ECSE server and chose the Innovus routing settings (M2–M6, track and via-in-pin options, CCOpt through `clock_opt_design`) |
-| Analysis and writing | Wrote the plotting scripts, computed the tables and regressions, proposed interpretations, drafted this report and the README | Asked for the experiment timeline and the LaTeX results section |
+| Proposal and design | Drafted the proposal (gshare port plus a storage-matched filtered gshare) | Chose Topic 4, RISC-V and a solo project; gave further inputs from my own knowledge; approved the proposal |
+| gshare port (0001) | Wrote the port to the gem5 v26 interface and its validation against theory | Verified the port; approved it as step 1 of the modification |
+| FilteredGshareBP (0002) | Wrote the C++ predictor, SimObject, `apply.py` and unit tests from the proposal's design | Verified the design and the storage-matching rule, and approved them |
+| Workloads and config | Wrote the 7 kernels with a predicted outcome for each, the gem5 config script and the QEMU checksum check | Checked the results against the predicted outcomes |
+| Experiments | Wrote `run_matrix.py`, ran the sweeps and checked every checksum | Agreed the order of the experiments; checked the results and gave further directions |
+| RTL | Wrote the SystemVerilog predictor, testbench, vector generator, Python transcription and synthesis scripts; ran simulation, mutation tests, lint and synthesis | Asked for the RTL path and for an editable block diagram of the module; verified the simulation and synthesis results |
+| CVA6 integration | Wrote the two-port predictor, the CVA6 changes, branch queue, bare-metal runtime, sweep runner, parser and plots; found and fixed the two-port depth problem | Asked for the CVA6 integration; reduced the matrix (dropped the 16 K budget and `ptrchase`); chose 10 parallel runs; approved the counting-sort setup for `sorted`; checked the results |
+| Physical design | Wrote the Cadence Genus/Innovus flow and fixed it after the first run, and the Yosys ASAP7 flow with its timing script; ran the 9 Yosys syntheses, and the CVA6 BHT and queued-predictor syntheses with `sv2v`; parsed and summarized the Innovus reports | Chose ASAP7 as the cell library and the predictor block (not all of CVA6) as the scope; asked for the comparison with CVA6's own BHT; ran Genus and Innovus on the ECSE server and chose the Innovus routing settings (M2–M6, track and via-in-pin options, CCOpt through `clock_opt_design`); checked the PD flows and their results, and gave further directions |
+| Analysis and writing | Wrote the plotting scripts, computed the tables and regressions, proposed interpretations, drafted this report and the README | Asked for the experiment timeline and the LaTeX results section; checked the results and interpretations, and gave further inputs and directions from my own knowledge |
 
 ### 19.2 AI errors found during the project
 
