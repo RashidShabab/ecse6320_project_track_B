@@ -33,7 +33,7 @@ PREAMBLE = r"""\documentclass[10pt,letterpaper]{article}
 \setcounter{tocdepth}{2}
 \setcounter{secnumdepth}{0}
 \renewcommand{\contentsname}{Table of contents}
-\hypersetup{pdftitle={Filtering Biased Branches out of gshare},pdfauthor={Rashid Shabab}}
+\hypersetup{pdftitle={Filtering Biased Branches out of the gshare Predictor},pdfauthor={Rashid Shabab}}
 \widowpenalty=10000
 \clubpenalty=10000
 \setlength{\parindent}{0pt}
@@ -56,7 +56,7 @@ PREAMBLE = r"""\documentclass[10pt,letterpaper]{article}
 \vspace{0.3in}
 {\Large Advanced Computer Systems \textperiodcentered{} Track B\par}
 \vspace{0.9in}
-{\LARGE\bfseries Filtering Biased Branches out of gshare\par}
+{\LARGE\bfseries Filtering Biased Branches out of the gshare Predictor\par}
 \vspace{0.25in}
 {\large A storage-matched study in gem5 (RISC-V), with RTL in the CVA6 core\par}
 \vspace{0.05in}

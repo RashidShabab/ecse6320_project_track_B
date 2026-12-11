@@ -1,4 +1,4 @@
-# Filtering Biased Branches out of gshare
+# Filtering Biased Branches out of the gshare Predictor
 
 *A storage-matched study in gem5 (RISC-V), with RTL in the CVA6 core and an ASAP7 7 nm layout*
 

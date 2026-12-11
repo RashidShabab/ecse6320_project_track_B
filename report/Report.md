@@ -18,7 +18,7 @@
 <h2>ECSE 6320</h2>
 <p>Advanced Computer Systems · Track B</p>
 <br><br>
-<h1>Filtering Biased Branches out of gshare</h1>
+<h1>Filtering Biased Branches out of the gshare Predictor</h1>
 <p>A storage-matched study in gem5 (RISC-V), with RTL in the CVA6 core and an ASAP7 7 nm layout</p>
 <br><br>
 <p>Submitted by Rashid Shabab</p>
