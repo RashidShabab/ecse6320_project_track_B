@@ -8,7 +8,7 @@ Tested in gem5 (RISC-V), in the CVA6 core's RTL, and on ASAP7 7 nm cells through
 ![Routed ASAP7 layouts of gshare 1K and fgshare 1K](figures/asap7_layout_1024.png)
 
 *Routed ASAP7 7 nm layouts at the same storage (2,058 bits): gshare with 1,024 counters and fgshare with
-512 counters and a 256-entry filter, each about 45 × 45 µm (Cadence Innovus; report §13.4).*
+512 counters and a 256-entry filter, each about 45 × 45 µm (Cadence Innovus; report §13.5).*
 
 ## Report
 

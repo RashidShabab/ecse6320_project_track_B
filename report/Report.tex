@@ -51,6 +51,33 @@
 \vfill
 \end{titlepage}
 \setcounter{page}{2}
+\section*{Abstract}\label{abstract}
+
+gshare shares one table of counters among all conditional
+branches, so strongly biased branches occupy entries and
+alias with the history-dependent branches that need them.
+This report asks whether, at a fixed number of predictor
+bits, it pays to spend part of the budget on a small
+per-branch bias filter that keeps such branches out of the
+gshare table. I ported gshare to gem5 v26, added a
+storage-matched filtered gshare, and compared the two at
+four budgets (520 bits to 32 Kbit) on 13 RISC-V
+microbenchmarks (908 gem5 runs). I then built the predictor
+in SystemVerilog, integrated it into the CVA6 core (120 RTL
+runs), and synthesized, placed and routed it on ASAP7 7 nm
+cells. On the workload mean, the filter loses at every
+budget, in gem5 (e.g.~25.51 vs 20.90 MPKI at 4,096 counters)
+and in CVA6 (r = 0.986 between the two models). It removes
+the aliasing it was designed for, but it also takes over
+branches that are biased \emph{and} correlated, which gshare
+had predicted from the history. Its hardware cost is small:
+after place and route, its area, power and predict delay are
+within $-$11 \% to +3 \% of gshare's. The workloads have only
+tens of static branches, so the results explain mechanisms
+rather than predict gains on large programs.
+
+
+\clearpage
 \tableofcontents
 \clearpage
 \subsection{1. Introduction}\label{introduction}
@@ -135,7 +162,8 @@ These were the main findings:
   \textbf{The filter does not pay for itself on these
   workloads.} At every budget the storage-matched filtered
   gshare has more mispredictions than a plain gshare of the
-  same size. The one case it was designed for, two branches
+  same size, on the mean over the workloads (some workloads
+  improve). The one case it was designed for, two branches
   aliasing in a tiny table (\texttt{interp} at 256
   counters), it fixes completely.
 \item
@@ -160,26 +188,24 @@ These were the main findings:
   (87.0 MPKI, matching TAGE) against 99.4 at the default 11
   bits.
 \item
-  \textbf{Every misprediction costs one extra cycle per
-  added front-end stage}, measured at 0.97--1.01 on every
-  branch-bound workload. A deeper pipeline makes the
+  \textbf{Every misprediction costs about one extra cycle
+  per added front-end stage} (0.97--1.01 on every
+  branch-bound workload). A deeper pipeline makes the
   filter's extra misses more expensive, not less.
 \item
   \textbf{The result carries over to real hardware.} Inside
-  the CVA6 core (in-order, two predictions per cycle) the
-  filter loses for the same two reasons, and the two
-  simulators agree closely on every predictor and workload.
-  Building it there also showed a hardware cost gem5 cannot:
-  a second prediction port nearly doubled the logic depth
-  until the second slot's history was decoupled. In ASAP7 7
-  nm cells the filter costs at most $\sim$5 \% area
-  and no clock speed, while the nh variant is about 30 \%
-  slower; placed and routed with Innovus, every register
-  path meets 2 GHz, the same-cycle predict path sets the
-  clock (0.9--1.9 GHz), and fgshare stays level with gshare.
-  Against CVA6's own 384-bit BHT, the real cost is the
-  branch queue that training at resolve needs: the cheapest
-  history predictor is 5.2$\times$ the BHT's area, mostly queue.
+  the CVA6 core the filter loses for the same two reasons;
+  the two models agree closely (r = 0.986), with two
+  exceptions noted in §14. A second prediction port nearly
+  doubled the logic depth until its history was decoupled, a
+  cost gem5 cannot show.
+\item
+  \textbf{The filter is cheap in hardware; the branch queue
+  is not.} After place and route on ASAP7, fgshare is level
+  with gshare in area, power and predict delay. Against
+  CVA6's own 384-bit BHT, the cheapest history predictor is
+  5.2$\times$ the area, mostly for the branch queue that training
+  at resolve needs.
 \end{itemize}
 
 \textbf{How this report is organized.} Figure 1 shows the
@@ -265,7 +291,7 @@ Evidence
 \item
   \texttt{filter\_size=0} equals gshare
 \item
-  QEMU checksums on all 1,028 runs
+  QEMU checksums on all 1,028 main runs
 \item
   RTL matches gem5 (48/48)
 \item
@@ -286,7 +312,7 @@ Evidence
 \item
   Seven parameter sweeps
 \item
-  A mechanism for every loss
+  A mechanism for each main loss
 \item
   Losses traced to branches, not memory
 \end{itemize}
@@ -497,6 +523,25 @@ entries, 8-bit history & 520 \\
 The bit counts come from each run's \texttt{config.ini}, not
 from the formula, and are identical within each pair.
 
+\textbf{What equal storage covers.} The matched quantity is
+\emph{predictor state}: counter tables, filter entries and
+the history register. It does not include the metadata that
+travels with each in-flight branch so that the predictor can
+be repaired and trained later: gem5's per-branch history
+record, and in hardware the \texttt{pred\_meta} bundle of
+§12.1 and, in CVA6, the branch-queue entries of §13.1.
+Filtered gshare's metadata is a little wider, because it
+also carries the filter index and decision. Its total
+integrated hardware cost is therefore reported separately,
+in §13.4--§13.6.
+
+\textbf{Names.} \emph{gshare} is the baseline;
+\emph{filtered gshare} (\textbf{fgshare}, \textbf{fg} in
+tables) is the new predictor; \textbf{nh} is filtered gshare
+with filtered branches kept out of the history. A budget is
+named by the gshare counter count (256, 1,024, 4,096,
+16,384; or 256, 1K, 4K, 16K); storage is given in bits.
+
 \textbf{Why a run-length counter and not a bias counter?} A
 2-bit saturating counter also ``is confident'' about a
 branch that is 75 \% biased. The run-length counter only
@@ -646,7 +691,67 @@ branch is a wrong-path proxy; L1 and L2 miss counts separate
 branch effects from memory effects; \texttt{storage\_bits}
 is read from \texttt{config.ini}. Every gem5 run prints the
 kernel's checksum, which the parser compares with the QEMU
-run of the same variant. All 908 runs match.
+run of the same variant. All 908 main runs match, as do the
+13 smoke runs of §6.
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Formulas.} Conditional MPKI = conditional
+  mispredictions $\times$ 1,000 / committed instructions; accuracy
+  = 1 $-$ mispredicted / committed conditional branches; IPC =
+  committed instructions / cycles; all within the region of
+  interest.
+\item
+  \textbf{Averages over workloads.} MPKI is the arithmetic
+  mean over the 13 workloads (12 on CVA6); IPC is the
+  geometric mean, and relative IPC is the ratio of two
+  geometric means.
+\item
+  \textbf{Inputs.} Every input is generated by a fixed-seed
+  xorshift generator, so every run sees the same data:
+\end{itemize}
+
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Kernel
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Default input
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Seed
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+\texttt{data\_branch} (\texttt{sorted}, \texttt{random},
+\texttt{biased}) & 262,144 elements, one pass & 42 \\
+\texttt{correlated} & 400,000 iterations & 7 \\
+\texttt{pattern} (P = 4\ldots64) & 1,000,000 iterations & --
+(deterministic) \\
+\texttt{interp} & 3,000 runs of a fixed bytecode program &
+-- (deterministic) \\
+\texttt{sort} & 100,000 elements & 99 \\
+\texttt{bfs} & 20,000 vertices $\times$ 8 edges & 5 \\
+\texttt{ptrchase} & 65,536 nodes (4 MiB) & 3 \\
+\end{longtable}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Starting state.} There is no separate warm-up or
+  fast-forward. Each program runs from its first instruction
+  on the O3 core, and the input is built before
+  \texttt{reset\_stats}, so the caches and predictor enter
+  the region of interest in the state input generation left
+  them. The kernel's own branches start cold, which costs a
+  few misses per static branch, against 0.36--4.7 million
+  committed conditional branches per kernel.
+\end{itemize}
 
 gem5 is deterministic, so each configuration ran once;
 repeating a run gives identical statistics. Variability
@@ -686,8 +791,12 @@ predictor}\label{correctness-checks-of-the-new-predictor}
 \subsubsection{5.6 Pre-experiment
 hypotheses}\label{pre-experiment-hypotheses}
 
-Written in the proposal (\texttt{docs/PROPOSAL.md}) before
-the runs.
+The hypotheses for the five gem5 sweeps were recorded in the
+proposal (\texttt{docs/PROPOSAL.md}) before those
+experiments. The CVA6 and ASAP7 extensions were added later;
+their expectations and outcomes are summarized separately
+below. The comparison against CVA6's stock BHT was an
+exploratory follow-up.
 
 \begin{longtable}[]{@{}
   >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
@@ -724,9 +833,76 @@ budgets (§9) \\
 Supported (§10) \\
 \end{longtable}
 
+\begin{longtable}[]{@{}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}
+  >{\raggedright\arraybackslash}p{(\linewidth - 4\tabcolsep) * \real{0.3333}}@{}}
+\toprule\noalign{}
+\begin{minipage}[b]{\linewidth}\raggedright
+Extension
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Expectation
+\end{minipage} & \begin{minipage}[b]{\linewidth}\raggedright
+Outcome
+\end{minipage} \\
+\midrule\noalign{}
+\endhead
+\bottomrule\noalign{}
+\endlastfoot
+CVA6 (120 runs) & The gem5 ranking holds in a real in-order
+core & Supported: same ranking and mechanisms, r = 0.986
+with gem5 (§13.3) \\
+ASAP7 synthesis (Yosys, 9 configurations) & At equal storage
+the filter costs little area but lengthens the predict path
+& Area supported ($-$0.3 to +4.8 \%). Predict path: fgshare
+from 4 \% shorter to 19 \% longer; nh 62--78 \% longer
+(§13.4) \\
+ASAP7 place and route (Genus/Innovus, 9) & Same as above &
+Area and power supported (fgshare $-$9 \% to +3 \%). The
+longer predict path did not hold: fgshare's is 5--11 \%
+shorter; nh is longer only at 1K (+47 \%) (§13.5) \\
+CVA6 BHT comparison (exploratory) & --- & The branch queue
+dominates: the cheapest history predictor is 5.2$\times$ the BHT's
+area (§13.6) \\
+\end{longtable}
+
+\subsubsection{5.7 Changes from the
+proposal}\label{changes-from-the-proposal}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{RTL} was optional in the proposal and became a
+  main part: the standalone RTL, the CVA6 integration, and
+  ASAP7 synthesis and place and route (§12--§13). The FPGA
+  numbers come from Yosys's Xilinx 7-series flow, not
+  Vivado.
+\item
+  \textbf{Added experiments:} the history-length sweep
+  (\texttt{hist}) and the nh variant. The proposed sweep of
+  the filter's share of the budget became the filter-size
+  and confidence-bit sweeps of §9.4.
+\item
+  \textbf{Upper reference:} TAGE-SC-L 8 KB appears only in
+  \texttt{compare}; 64 KB is the reference everywhere else.
+\item
+  \textbf{Metrics:} conditional MPKI and IPC are analyzed.
+  Conditional accuracy, BTB hit ratio and indirect
+  mispredictions are recorded for every run
+  (\texttt{cond\_accuracy}, \texttt{btb\_hit\_ratio},
+  \texttt{indirect\_mispred} in \texttt{results/processed/})
+  but not analyzed, since the BTB and indirect predictor are
+  the same in every configuration (§4.1). The squash-cycle
+  statistic was unusable (§15), so wrong-path effects are
+  measured by lookups per committed branch.
+\end{itemize}
+
 \subsection{6. Validation and comparison of existing
 predictors}\label{validation-and-comparison-of-existing-predictors}
 
+A preliminary smoke run (tournament at its default size, 13
+runs, \texttt{results/processed/smoke.csv}) checked the
+setup first; it is not counted in the 908 main gem5 runs.
 Nine gem5 predictors at their default sizes, 13 workloads
 (\texttt{compare}, 117 runs). These sizes are not
 storage-matched (4 to 512 Kbit); that comes in §7 and §9.
@@ -978,7 +1154,7 @@ ROB 128 & 1.269 & 1.543 & 1.22$\times$ \\
 ROB 256 / 512 & 1.277 & 1.547 & 1.21$\times$ \\
 \end{longtable}
 
-\textbf{Each extra stage costs exactly one cycle per
+\textbf{Each extra stage costs about one cycle per
 misprediction.} For each workload I computed the increase in
 cycles per instruction per added stage and divided it by
 mispredictions per instruction. The result is 0.97--1.01
@@ -1071,8 +1247,9 @@ IPC nh / gshare
 0.981 \\
 \end{longtable}
 
-\textbf{The filter loses at every budget}, by 0.2 to 4.6
-MPKI on average and by 1--5 \% IPC. The nh variant also
+\textbf{On the workload mean, the filter loses at every
+budget}, by 0.2 to 4.6 MPKI and by 1--5 \% IPC, although
+individual workloads improve (§9.2). The nh variant also
 loses everywhere. The hypothesis was that the gain is
 largest at small budgets and fades at large ones; instead
 there is no gain to fade.
@@ -1180,8 +1357,21 @@ Conditional mispredictions & 62,516 & 125,008 \\
 Branches filtered & -- & 54 \% \\
 \end{longtable}
 
-That is exactly two misses per period, all by the filter.
-Each period has two biased branches: the pattern branch (15
+The two component rows are the predictor's own commit-time
+counts. They sum to 125,011, three more than gem5's
+committed-misprediction count (125,008, of which gem5
+attributes 125,006 to the direction predictor and 2 to BTB
+misses). The difference most likely comes from BTB misses:
+the predictor counts only its own direction decision, so a
+wrong ``taken'' whose effect a BTB miss masked (the fetch
+fell through, which was the right path) is a miss for the
+predictor but not for the pipeline; this run had 38
+conditional BTB misses. Across all \texttt{filter} runs the
+two totals differ by 0--7 mispredictions (under 0.01 \%), so
+the accounting does not affect the mechanism.
+
+That is two misses per period, all by the filter. Each
+period has two biased branches: the pattern branch (15
 taken, then 1 not taken) and the wrap-around branch
 \texttt{if\ (++k\ ==\ p)} (15 not taken, then 1 taken). Both
 reach 7 repeats and get filtered, and each is then
@@ -1573,10 +1763,14 @@ $\sim$1 \% and LUT counts within $\sim$4
 \%. It does lengthen the FPGA predict path by 8--14 levels
 (the saturation check and the output multiplexer sit after
 the filter read). Depth here is a Yosys cell count, not a
-timing result; §13.4 times the same design on ASAP7 cells,
-after place and route. The hardware result therefore agrees
-with the simulation: the filter is cheap in area, but it
-buys nothing in accuracy on these workloads and may cost
+timing result; §13.4--§13.5 time the same design on ASAP7
+cells, after synthesis and after place and route.
+\texttt{src/rtl/cadence/} also holds Genus and Xcelium
+scripts for this single-port RTL; they were supplied but not
+run. The Cadence flow that was run is the two-port one of
+§13.5 (\texttt{src/cva6/pd/}). The hardware result therefore
+agrees with the simulation: the filter is cheap in area, but
+it buys nothing in accuracy on these workloads and may cost
 cycle time.
 
 \subsection{13. Filtered gshare in the CVA6
@@ -1646,7 +1840,7 @@ gshare, 2 ports, final & 8,983 & 2,058 & 22 \\
 fgshare, 1 port & 7,832 & 2,058 & 20 \\
 fgshare, 2 ports, chained & 9,965 & 2,058 & 38 \\
 fgshare, 2 ports, final & 10,272 & 2,058 & 22 \\
-fgshare-nh, 2 ports, final & 10,147 & 2,058 & 39 \\
+nh, 2 ports, final & 10,147 & 2,058 & 39 \\
 \end{longtable}
 
 The second slot is used only when the first is predicted not
@@ -1807,7 +2001,7 @@ the library's delay tables by a small static timing script
 delays, slews and fanout loads, with ideal buffer trees on
 high-fanout nets, but \textbf{no wires and no cell sizing},
 so absolute numbers are approximate; the place-and-route
-results below are the reference. ``Predict'' is the path
+results of §13.5 are the reference. ``Predict'' is the path
 from \texttt{pred\_pc} to \texttt{pred\_taken}, which CVA6
 uses in the fetch cycle.
 
@@ -1878,11 +2072,13 @@ nh 4K & 8,204 & 8,204 & 5,517.7 & $-$0.2 \% & 1,110 & 1,149 &
   the logic-depth cost of §13.2.
 \end{itemize}
 
-\textbf{Place and route (Cadence Genus + Innovus).} The same
-9 configurations were then synthesized with Genus and
-placed, clock-tree synthesized and routed with Innovus 25.13
-on ASAP7 (RVT, typical corner, ASAP7's 4$\times$-scaled LEF and
-Quantus files, 60 \% initial utilization, routing on
+\subsubsection{13.5 Place and route (Cadence Genus +
+Innovus)}\label{place-and-route-cadence-genus-innovus}
+
+The same 9 configurations were then synthesized with Genus
+and placed, clock-tree synthesized and routed with Innovus
+25.13 on ASAP7 (RVT, typical corner, ASAP7's 4$\times$-scaled LEF
+and Quantus files, 60 \% initial utilization, routing on
 M2--M6), and a GDS was written for each
 (\texttt{src/cva6/pd/run\_pd.sh}, results in
 \texttt{results/processed/asap7\_innovus.csv}, reports in
@@ -2012,7 +2208,7 @@ and fgshare with 512 counters and a 256-entry filter (core
 outputs on the right, clock and reset at the top.}
 \end{figure}
 
-\subsubsection{13.5 Against CVA6's own
+\subsubsection{13.6 Against CVA6's own
 predictor}\label{against-cva6s-own-predictor}
 
 The table above compares predictors at equal storage. The
@@ -2023,9 +2219,9 @@ updated directly from the resolved PC, so it needs nothing
 else. The history-based predictors need the in-flight branch
 queue of §13.1 (\texttt{fgshare\_bp.sv}, 32 entries holding
 each branch's 64-bit PC and its index and history metadata)
-to train at resolve. Both were synthesized the same way as
-§13.4: the BHT exactly as CVA6 instantiates it, and each
-predictor together with its queue
+to train at resolve. Both were synthesized with Yosys as in
+§13.4 (not placed and routed): the BHT exactly as CVA6
+instantiates it, and each predictor together with its queue
 (\texttt{src/cva6/pd/synth\_cva6\_bp.sh}; \texttt{sv2v}
 converts CVA6's SystemVerilog packages for Yosys). Accuracy
 and IPC are the 12-workload means from §13.3.
@@ -2218,7 +2414,7 @@ questions}\label{anomalies-and-open-questions}
   \textbf{RTL:} single-cycle combinational table read (suits
   small tables); one branch in flight in the standalone
   testbench (the CVA6 runs exercise many in flight); Yosys
-  depth is not timing. The ASAP7 layouts of §13.4 are not
+  depth is not timing. The ASAP7 layouts of §13.5 are not
   DRC-clean (via-enclosure violations), have follow-pin
   power rails only, and their power is a vectorless estimate
   (default switching activity), not one from simulated
@@ -2273,14 +2469,17 @@ questions}\label{anomalies-and-open-questions}
 \item
   \textbf{Shrink the CVA6 branch queue} (a short PC tag
   instead of the full 64-bit PC) and pipeline its training
-  path, then repeat the comparison with CVA6's BHT (§13.5).
+  path, then repeat the comparison with CVA6's BHT (§13.6).
 \end{enumerate}
 
 \subsection{17. Reproducibility}\label{reproducibility}
 
-The main steps are below; the README lists every step,
-including unpacking the raw archives and the ASAP7 synthesis
-and place-and-route flows.
+Repository:
+\url{https://github.com/RashidShabab/ecse6320_project_track_B},
+revision tagged \texttt{submission}. The main steps are
+below; the README lists every step, including unpacking the
+raw archives and the ASAP7 synthesis and place-and-route
+flows.
 
 \begin{verbatim}
 # gem5 v26 stable with both patches
@@ -2548,74 +2747,89 @@ reasoning}\label{what-was-verified-independently-of-the-ais-reasoning}
 \tightlist
 \item
   J. E. Smith, ``A study of branch prediction strategies,''
-  \emph{ISCA}, 1981.
+  \emph{Proc. 8th ISCA}, 1981; reprinted in \emph{25 Years
+  of ISCA: Selected Papers}, 1998, pp.~202--215.
+  \href{https://doi.org/10.1145/285930.285980}{doi:10.1145/285930.285980}
 \item
   T.-Y. Yeh and Y. N. Patt, ``Two-level adaptive training
-  branch prediction,'' \emph{MICRO-24}, 1991.
+  branch prediction,'' \emph{Proc. MICRO-24}, 1991,
+  pp.~51--61.
+  \href{https://doi.org/10.1145/123465.123475}{doi:10.1145/123465.123475}
 \item
-  S. McFarling, ``Combining branch predictors,'' DEC WRL
-  Technical Note TN-36, 1993.
+  S. McFarling, ``Combining branch predictors,'' Digital
+  Western Research Laboratory, Technical Note TN-36, 1993.
 \item
   P.-Y. Chang, E. Hao, T.-Y. Yeh and Y. N. Patt, ``Branch
   classification: a new mechanism for improving branch
-  predictor performance,'' \emph{MICRO-27}, 1994.
+  predictor performance,'' \emph{Proc. MICRO-27}, 1994,
+  pp.~22--31.
+  \href{https://doi.org/10.1109/MICRO.1994.717404}{doi:10.1109/MICRO.1994.717404}
 \item
   E. Sprangle, R. S. Chappell, M. Alsup and Y. N. Patt,
   ``The agree predictor: a mechanism for reducing negative
-  branch history interference,'' \emph{ISCA}, 1997.
+  branch history interference,'' \emph{Proc. 24th ISCA},
+  1997, pp.~284--291.
+  \href{https://doi.org/10.1145/264107.264210}{doi:10.1145/264107.264210}
 \item
   C.-C. Lee, I.-C. K. Chen and T. N. Mudge, ``The bi-mode
-  branch predictor,'' \emph{MICRO-30}, 1997.
+  branch predictor,'' \emph{Proc. MICRO-30}, 1997,
+  pp.~4--13.
+  \href{https://doi.org/10.1109/MICRO.1997.645792}{doi:10.1109/MICRO.1997.645792}
 \item
   P. Michaud, A. Seznec and R. Uhlig, ``Trading conflict and
   capacity aliasing in conditional branch predictors,''
-  \emph{ISCA}, 1997.
+  \emph{Proc. 24th ISCA}, 1997, pp.~292--303.
+  \href{https://doi.org/10.1145/264107.264211}{doi:10.1145/264107.264211}
 \item
   P.-Y. Chang, M. Evers and Y. N. Patt, ``Improving branch
   prediction accuracy by reducing pattern history table
-  interference,'' \emph{PACT}, 1996.
-  \href{https://consensus.app/papers/details/w:3889eb46-47b3-4e86-be15-6fce7b2ec767/}{link}
+  interference,'' \emph{Proc. PACT}, 1996, pp.~48--57.
+  \href{https://doi.org/10.1109/PACT.1996.554029}{doi:10.1109/PACT.1996.554029}
 \item
   G. H. Loh and D. A. Jiménez, ``Reducing the power and
   complexity of path-based neural branch prediction,''
-  \emph{WCED}, 2005.
-  \href{https://consensus.app/papers/details/w:915a9763-e6a0-440c-a65f-ae97b04f6892/}{link}
+  \emph{Workshop on Complexity-Effective Design (WCED)},
+  2005.
 \item
   D. Gope and M. H. Lipasti, ``Bias-free branch predictor,''
-  \emph{MICRO-47}, 2014.
-  \href{https://consensus.app/papers/details/w:faf07e29-5c0a-4da2-b6fe-814a6e28927e/}{link}
+  \emph{Proc. MICRO-47}, 2014, pp.~521--532.
+  \href{https://doi.org/10.1109/MICRO.2014.32}{doi:10.1109/MICRO.2014.32}
 \item
   A. Seznec and P. Michaud, ``A case for (partially) TAgged
-  GEometric history length branch prediction,'' \emph{JILP},
+  GEometric history length branch prediction,''
+  \emph{Journal of Instruction-Level Parallelism}, vol.~8,
   2006.
 \item
   A. Seznec, ``TAGE-SC-L branch predictors again,''
   \emph{5th Championship Branch Prediction (CBP-5)}, 2016.
 \item
   D. A. Jiménez, ``Multiperspective perceptron predictor,''
-  \emph{CBP-5}, 2016.
+  \emph{5th Championship Branch Prediction (CBP-5)}, 2016.
 \item
   D. Schall et al., ``The last-level branch predictor,''
-  \emph{MICRO}, 2024.
-  \href{https://consensus.app/papers/details/w:25e2011a-98c9-465d-82bf-a3c040ce61d8/}{link}
+  \emph{Proc. MICRO-57}, 2024, pp.~464--479.
+  \href{https://doi.org/10.1109/MICRO61859.2024.00042}{doi:10.1109/MICRO61859.2024.00042}
 \item
   E. Behrendt et al., ``Taming wild branches: overcoming
   hard-to-predict branches using the Bullseye predictor,''
-  arXiv, 2025.
-  \href{https://consensus.app/papers/details/w:e03707fe-18a7-41bb-9001-e27d07327e87/}{link}
+  arXiv:2506.06773, 2025.
+  \href{https://arxiv.org/abs/2506.06773}{arxiv.org/abs/2506.06773}
 \item
   J. Lowe-Power et al., ``The gem5 simulator: version
   20.0+,'' arXiv:2007.03152, 2020.
+  \href{https://arxiv.org/abs/2007.03152}{arxiv.org/abs/2007.03152}
 \item
   F. Zaruba and L. Benini, ``The cost of application-class
   processing: energy and performance analysis of a
   Linux-ready 1.7-GHz 64-bit RISC-V core in 22-nm FDSOI
-  technology,'' \emph{IEEE Trans. VLSI Systems}, 2019.
-  \href{https://consensus.app/papers/details/w:66424ec5-da8e-4894-8d98-74bebfb91dab/}{link}
+  technology,'' \emph{IEEE Trans. VLSI Systems}, vol.~27,
+  no. 11, pp.~2629--2640, 2019.
+  \href{https://doi.org/10.1109/TVLSI.2019.2926114}{doi:10.1109/TVLSI.2019.2926114}
 \item
   L. T. Clark et al., ``ASAP7: a 7-nm finFET predictive
   process design kit,'' \emph{Microelectronics Journal},
-  2016.
+  vol.~53, pp.~105--115, 2016.
+  \href{https://doi.org/10.1016/j.mejo.2016.04.006}{doi:10.1016/j.mejo.2016.04.006}
 \end{enumerate}
 
 \end{document}

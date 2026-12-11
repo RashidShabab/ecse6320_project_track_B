@@ -102,6 +102,12 @@ def main():
                   r"\1\\midrule\\noalign{}\n", body)
     for k, v in UNICODE.items():
         body = body.replace(k, v)
+    # the abstract goes on its own page between the title page and the table of contents
+    abstract = ""
+    if body.lstrip().startswith("\\subsection{Abstract}"):
+        cut = body.index("\\subsection{1. Introduction")
+        abstract, body = body[:cut], body[cut:]
+        abstract = abstract.replace("\\subsection{Abstract}", "\\section*{Abstract}", 1) + "\n\\clearpage\n"
     body = re.sub(r"\\textasciitilde(\{\})?", lambda m: r"$\sim$", body)
     # figures: full width, at most 42% of the page height, aspect ratio kept
     body = re.sub(r"\\includegraphics\[[^\]]*\]",
@@ -109,7 +115,8 @@ def main():
     # the experiment timeline is a tall diagram: allow most of a page
     body = re.sub(r"height=0.42\\textheight(,keepaspectratio\]\{report_figures/experiment_timeline)",
                   r"height=0.80\\textheight\1", body)
-    (REP / "Report.tex").write_text(PREAMBLE + body + "\n\\end{document}\n")
+    (REP / "Report.tex").write_text(PREAMBLE.replace("\\tableofcontents", abstract + "\\tableofcontents", 1)
+                                    + body + "\n\\end{document}\n")
     for _ in range(2):
         r = subprocess.run(["pdflatex", "-interaction=nonstopmode", "-halt-on-error", "Report.tex"],
                            cwd=REP, capture_output=True, text=True)
